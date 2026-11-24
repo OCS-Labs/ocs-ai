@@ -12,6 +12,7 @@
   - 验证：102 个文件逐项比对后入库；`scripts/privacy-gate.mjs` 全量模式（102 文件 / 3 万余行）L1、L2 均 0 命中；`scripts/check-version.mjs` 输出 `{"version":"2.0.0","tag":"v2.0.0"}`；4 个改过的 `.ps1` 过 PowerShell 语法解析。
 - **仓库标识统一指向 OCS-Labs/ocs-ai**：`README.md` 源码地址、`scripts/approve-publish.ps1` 的 `$repoSlug`、`scripts/notify.ps1` 的 `$script:RepoSlug`、`scripts/setup-deploy-key.ps1` 的引导文案。
 - **发布脚本去掉硬编码路径**：`scripts/publish.ps1` 通知正文里的 `cd /d ...` 改为按脚本位置动态生成，仓库搬家不用再改脚本。
+- **首推方式与行尾统一**：新仓的 102 个文件首次入库走 GitHub Git Data API（当时沙箱内 git 的 HTTPS/SSH 均不可用），写入的是工作树的原始字节，因此带 CRLF 的 56 个文件与 `.gitattributes` 规定不一致；随后本提交把这些文件统一为仓库规定的行尾，并在此后全部改回 `git push` + SSH deploy key 的正常通道。
 - **已知缺口**：仓库目录布局重组（启动器按目录分层）会牵动 26 个文件对 `%~dp0` 的假设，本轮不动，计划在 v2.1.0 单独做。
 - **是否需重启**：否（本版无 `server.mjs` 改动；`/health` 仍报旧版本号属预期，重启后才会读新的 `manifest.json`）。
 ### v1.99.1（历史）
