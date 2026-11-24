@@ -1,0 +1,67 @@
+# ---- 浏览器 profile（含 cookie / 登录态 / 缓存，绝不入库）----
+browser-profile/
+browser-profile-edge/
+browser-profile-edge-accB/
+browser-profile-edge-*/
+
+# ---- Windows 快捷方式（二进制 + 机器相关）----
+*.lnk
+
+# ---- 运行时依赖（node.exe 由安装脚本自带/系统提供）----
+node/
+
+# ---- 本机密钥与账号态（绝不入库）----
+config.json
+ds-api-ocs.txt
+*.bak*
+
+# ---- 各类备份目录（新规则统一进 _backup/，_bak/ 放改前快照；旧 _*_backup_*/ 仍兼容）----
+_backup/
+_bak/
+_*_backup_*/
+
+# ---- 临时工作区（含硬编码 webhook token 的探测脚本）----
+scratch/
+
+# ---- 日志与运行时数据 ----
+*.log
+monitor/history.jsonl
+monitor/cache/
+monitor/alerts/
+
+# ---- 系统噪声 ----
+Thumbs.db
+desktop.ini
+~$*
+检查结果.txt
+_snapshot_pre-install.json
+监控截图_刷课中.png
+_probe_tmp/
+new.txt
+patch3.cjs
+
+# ---- 浏览器凭据/存储文件（任何位置的裸拷贝都挡掉，别只看 browser-profile*/）----
+*.db
+*.db-journal
+Login Data
+Login Data For Account
+Cookies
+Cookies-journal
+Web Data
+Web Data-journal
+History
+Preferences
+
+# ---- 真实课程 URL / 密钥类文件（仓库内只放 REPLACE_ME_* 占位版）----
+boot-url.local.txt
+boot-url-*.local.txt
+config.local.json
+
+# ---- 第三方扩展本体（篡改猴为私有软件，LICENSE 禁止再分发，包体可达 9 MB）----
+tools/
+*.crx
+
+# ---- 临时探针 / 看护脚本（本机运行期产物，非交付代码）----
+.watch/
+# ---- 发布自动化：待批准包（含 diff 与本地生成的摘要，仅本机可见）----
+release-pending/

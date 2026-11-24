@@ -1,0 +1,27 @@
+{
+  "apiKey": "sk-REPLACE_ME",
+  "faceNotify": {
+    "imgbbKey": "",
+    "channels": [
+      {
+        "type": "dingtalk",
+        "id": "ch-example-default",
+        "account": "default",
+        "name": "主账号群·机器人",
+        "webhook": "https://oapi.dingtalk.com/robot/send?access_token=REPLACE_ME",
+        "atMobiles": [],
+        "atUserIds": [],
+        "atAll": false
+      },
+      {
+        "type": "dingtalk",
+        "id": "ch-example-accB",
+        "account": "accB",
+        "name": "第二账号群·机器人",
+        "webhook": "https://oapi.dingtalk.com/robot/send?access_token=REPLACE_ME"
+      }
+    ],
+    "auto": true,
+    "autoIntervalMs": 3000
+  }
+}

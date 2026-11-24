@@ -1,0 +1,5 @@
+# 第二账号（accB）启动时打开的课程页（只读第一行非 # 内容；改课程就改那一行）。
+# 仓库内是示例地址（课程参数已打码）；请用你自己的课程页整条 URL 覆盖下一行。
+# 注意：courseId/clazzid 属于账号，accB 必须用自己的链接，不要粘主账号的，串号打不开。
+https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=REPLACE_ME_CHAPTERID&courseId=REPLACE_ME_COURSEID&clazzid=REPLACE_ME_CLAZZID&cpi=REPLACE_ME_CPI&enc=REPLACE_ME_ENC&mooc2=1&hidetype=0&fanyaVersion=0&openc=REPLACE_ME_OPENC
+# 填法：登录 accB 后进入课程任务点页，把地址栏整条 URL 粘到本文件（覆盖上面第 4 行）。

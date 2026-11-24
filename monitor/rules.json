@@ -1,0 +1,10 @@
+{
+  "relayDownSec": 60,
+  "relayLatencyMs": 20000,
+  "watchdogStaleSec": 180,
+  "browserDownSec": 600,
+  "scriptIdleSec": 1800,
+  "todayCostLimit": 5,
+  "answerErrorWindow": 10,
+  "answerErrorCount": 3
+}

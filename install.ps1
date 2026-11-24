@@ -1,0 +1,149 @@
+﻿# OCS AI 答题中继 —— 交互安装
+# 注意：本文件必须保存为「UTF-8 带 BOM」，否则 Windows PowerShell 5.1 会按 ANSI 解码中文导致乱码。
+
+$ErrorActionPreference = 'Stop'
+$here = $PSScriptRoot
+$silent = Join-Path $here 'install-silent.ps1'
+# ---- 运行位置守卫（防止在压缩包里直接双击）----
+if ($here -match 'WinRAR\$|Rar\$|7zO|\\Temp\\') {
+    Write-Host ''
+    Write-Host '[错误] 你现在是在压缩包里面双击的，文件还没真正解压出来。' -ForegroundColor Red
+    Write-Host '       请先右键压缩包 → 解压到当前文件夹，' -ForegroundColor Yellow
+    Write-Host '       再到解压出来的文件夹里双击「一键安装.cmd」。' -ForegroundColor Yellow
+    Write-Host ''
+    Read-Host '按回车退出'
+    exit 1
+}
+foreach ($need in @('install-silent.ps1', 'server.mjs', 'node\node.exe', '题库配置.txt')) {
+    if (-not (Test-Path (Join-Path $here $need))) {
+        Write-Host ''
+        Write-Host ('[错误] 缺少文件：' + $need) -ForegroundColor Red
+        Write-Host '       请把整个压缩包解压成文件夹（不要只解一个文件），再运行。' -ForegroundColor Yellow
+        Write-Host ''
+        Read-Host '按回车退出'
+        exit 1
+    }
+}
+
+
+Write-Host ''
+Write-Host '==============================================' -ForegroundColor Cyan
+Write-Host '        OCS / 网课 AI 答题中继 · 安装' -ForegroundColor Cyan
+Write-Host '==============================================' -ForegroundColor Cyan
+Write-Host ''
+Write-Host '这个程序在你电脑本地跑一个小服务（127.0.0.1:8787），' -ForegroundColor Gray
+Write-Host '网课脚本把题目发过来，它转给 DeepSeek 拿答案，再把答案回给脚本。' -ForegroundColor Gray
+Write-Host ''
+Write-Host '需要一个 DeepSeek API Key（sk- 开头）：' -ForegroundColor Yellow
+Write-Host '  1. 打开 https://platform.deepseek.com' -ForegroundColor Gray
+Write-Host '  2. 左侧「API keys」→ 创建 API key → 复制' -ForegroundColor Gray
+Write-Host '  （扣的是账户余额，不需要另外充值/订阅）' -ForegroundColor Gray
+Write-Host ''
+
+$key = Read-Host '把 API Key 粘到这里（直接回车 = 跳过，稍后再填）'
+if ($key) {
+    $key = $key.Trim()
+    if ($key -notlike 'sk-*') { Write-Host '这个 Key 不是 sk- 开头的，请检查后重新运行安装。' -ForegroundColor Red; exit 1 }
+}
+
+Write-Host ''
+Write-Host '选择安装模式：' -ForegroundColor Yellow
+Write-Host '  1. 标准（推荐）：后台静默运行，开机自启，每 10 分钟自检' -ForegroundColor Gray
+Write-Host '  2. 保守：可见窗口，不写启动项，杀软误报率更低（每次开机要手动点一下）' -ForegroundColor Gray
+$pick = Read-Host '输入 1 或 2（直接回车 = 1）'
+$mode = if ($pick -eq '2') { 'conservative' } else { 'standard' }
+
+Write-Host ''
+Write-Host '正在安装…' -ForegroundColor Cyan
+$psArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $silent, '-Mode', $mode)
+if ($key) { $psArgs += @('-Key', $key) }
+$out = & powershell @psArgs
+Write-Host $out -ForegroundColor DarkGray
+
+if ("$out" -match '"ok":true') {
+    Write-Host ''
+    Write-Host ('安装成功，模式：' + $mode) -ForegroundColor Green
+    Write-Host '浏览器打开 http://127.0.0.1:8787/health 可随时检查服务是否在跑。' -ForegroundColor Gray
+    if ($mode -eq 'conservative') {
+        Write-Host '注意：保守模式下，桌面「AI 答题中继」→ 双击后要留着那个黑窗口，关掉就停服务。' -ForegroundColor Yellow
+    }
+} else {
+    Write-Host ''
+    Write-Host '安装没成功，请把本窗口截图发给打包者。' -ForegroundColor Red
+}
+
+Write-Host ''
+Write-Host '----------------------------------------------' -ForegroundColor Cyan
+Write-Host '下一步（重要）：在网课脚本里填「题库配置」' -ForegroundColor Yellow
+Write-Host '  课程页 → 左侧悬浮图标 → 通用 → 全局设置 → 题库配置 → 点击进入配置，' -ForegroundColor Gray
+Write-Host '  把「题库配置.txt」里的那一整行粘进去，保存后应显示「1 个可用题库」。' -ForegroundColor Gray
+Write-Host ''
+
+# ---- 安装后：确认服务真的起来了，再打开脚本安装页和教程 ----
+$port = 8787
+try {
+    $cfgNow = Get-Content (Join-Path $here 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($cfgNow.port) { $port = [int]$cfgNow.port }
+} catch {}
+
+$alive = $false
+for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 800
+    try {
+        $h = Invoke-RestMethod ('http://127.0.0.1:' + $port + '/health') -TimeoutSec 3
+        if ($h.ok) { $alive = $true; break }
+    } catch {}
+}
+
+Write-Host ''
+if ($alive) {
+    $url = 'http://127.0.0.1:' + $port + '/ocs.user.js'
+    Write-Host '服务已启动。' -ForegroundColor Green
+    Write-Host ''
+    Write-Host '安装页地址：' -ForegroundColor Cyan
+    Write-Host ('  ' + $url) -ForegroundColor White
+    Write-Host '（浏览器里打开这个地址，点「安装」就行）' -ForegroundColor Gray
+    Write-Host ''
+    $ans = Read-Host '要我现在帮你打开安装页吗？（回车=打开，输入 n=不打开）'
+    if ($ans -ne 'n' -and $ans -ne 'N') {
+        $chrome = @(
+            (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe')
+        ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+        $edge = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
+            (Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe')
+        ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+        if ($chrome) { Start-Process -FilePath $chrome -ArgumentList $url }
+        elseif ($edge) { Start-Process -FilePath $edge -ArgumentList $url }
+        else { Start-Process $url }
+        Write-Host '已打开，去点「安装」。' -ForegroundColor Green
+    } else {
+        Write-Host '好，不打开。你自己在浏览器里打开上面的地址即可。' -ForegroundColor Yellow
+    }
+    $pdf = Join-Path $here '使用教程.pdf'
+    if (Test-Path $pdf) {
+        $ansPdf = Read-Host '要顺便打开教程 PDF 吗？（回车=打开，n=不打开）'
+        if ($ansPdf -ne 'n' -and $ansPdf -ne 'N') { Start-Process $pdf }
+    }
+} else {
+    Write-Host ''
+    Write-Host '[没起来] 中继没能启动（127.0.0.1:' + $port + ' 连不上）。' -ForegroundColor Red
+    Write-Host ''
+    Write-Host '我现在帮你打开一个窗口，里面会显示具体原因：' -ForegroundColor Yellow
+    $visible = Join-Path $here '启动（可见窗口）.cmd'
+    if (Test-Path $visible) {
+        Start-Process -FilePath 'C:\Windows\System32\cmd.exe' -ArgumentList '/c', ('"' + $visible + '"')
+        Write-Host '   → 等那个黑窗口停下来后，把它最后 10 行截图发群里。' -ForegroundColor Gray
+    } else {
+        Write-Host '   → 找不到「启动（可见窗口）.cmd」，请确认解压完整。' -ForegroundColor Gray
+    }
+    Write-Host ''
+    Write-Host '也可以自己检查：浏览器打开 http://127.0.0.1:' + $port + '/health' -ForegroundColor Gray
+}
+
+Write-Host ''
+Write-Host '----------------------------------------------' -ForegroundColor Cyan
+Write-Host '托盘图标在右下角 ^ 里：双击开状态页，右键可重启/停止/退出。' -ForegroundColor Gray
+Read-Host '按回车退出'

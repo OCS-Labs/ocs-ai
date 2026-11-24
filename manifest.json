@@ -1,0 +1,113 @@
+{
+  "name": "OCS-AI答题包",
+  "version": "2.0.0",
+  "kind": "local-openai-compatible-answerer",
+  "description": "本地 AI 答题中继：网课脚本的「自定义题库」指向它，题目转给 DeepSeek 取答案。",
+  "platform": "windows-x64",
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 8787,
+    "health": "http://127.0.0.1:8787/health"
+  },
+  "endpoints": {
+    "health": {
+      "method": "GET",
+      "path": "/health"
+    },
+    "answer": {
+      "method": "POST",
+      "path": "/answer",
+      "body": {
+        "title": "string",
+        "options": "string",
+        "type": "single|multiple|judgement|completion",
+        "blanks": "number（可选，填空有几个空）"
+      },
+      "returns": {
+        "question": "string",
+        "answer": "string"
+      }
+    },
+    "ask": {
+      "method": "GET",
+      "path": "/ask",
+      "note": "网页版手动查题"
+    },
+    "debug": {
+      "method": "GET",
+      "path": "/debug",
+      "note": "状态页：版本/缓存/最近答题"
+    },
+    "missed": {
+      "method": "GET",
+      "path": "/missed",
+      "note": "漏题清单"
+    }
+  },
+  "install": {
+    "silent": "install-silent.ps1 -Key sk-xxx",
+    "interactive": "安装.cmd",
+    "requires": "DeepSeek API key (sk-...), Windows PowerShell 5.1, no external runtime (bundled node.exe)",
+    "exitCodes": {
+      "0": "ok",
+      "2": "no_key",
+      "3": "relay_not_running"
+    }
+  },
+  "files": {
+    "LICENSE": "",
+    "OCS-5.5.2-鱼鱼版.user.js": "篡改猴用户脚本本体",
+    "README.md": "说明",
+    "check.ps1": "自检",
+    "docs/CHANGELOG.md": "更新记录（从 README 拆出）",
+    "docs/文件索引.md": "全部文件的用途索引与改名风险",
+    "install-silent.ps1": "静默安装（被 install.ps1 调用）",
+    "install.ps1": "图形化安装",
+    "model-settings.ps1": "模型设置窗口（任意 OpenAI 兼容接口 + 测试连接）",
+    "open-browser.ps1": "独立浏览器启动器（单独 profile + 关闭遮挡/节流）",
+    "server.mjs": "中继主程序（零依赖）",
+    "settings.ps1": "调整设置（档位/缓存/联网）",
+    "share-bank.mjs": "题库导出/合并",
+    "start-hidden.vbs": "",
+    "start.cmd": "",
+    "tray.ps1": "托盘程序",
+    "uninstall.ps1": "卸载",
+    "update.ps1": "升级",
+    "watchdog.vbs": "看护脚本（计划任务用）",
+    "一键安装.cmd": "",
+    "使用教程.md": "教程源文件",
+    "使用教程.pdf": "教程（PDF）",
+    "关闭开机自启.cmd": "",
+    "关闭开机自启.ps1": "",
+    "卸载.cmd": "",
+    "启动（可见窗口）.cmd": "",
+    "启动（手动）.cmd": "",
+    "启动（托盘）.cmd": "",
+    "图片/": "教程截图",
+    "安装.cmd": "",
+    "导入题库.cmd": "",
+    "导出题库.cmd": "",
+    "开启开机自启.cmd": "",
+    "开启开机自启.ps1": "",
+    "更新.cmd": "",
+    "校验与说明.md": "校验值与说明",
+    "检查题库.cmd": "",
+    "模型设置.cmd": "",
+    "独立浏览器.cmd": "",
+    "自检.cmd": "",
+    "调整设置.cmd": "",
+    "静默安装.cmd": "",
+    "题库配置（fetch备用）.txt": "",
+    "题库配置.txt": "",
+    "config.json": "运行时生成（含 Key，不打包）",
+    "cache.json": "运行时生成（题库缓存，不打包）",
+    "blank-map.json": "运行时生成（填空空数记忆，不打包）",
+    "usage.log": "运行时生成（不打包）"
+  },
+  "browserSetup": {
+    "requiresUserscriptManager": "Tampermonkey（篡改猴）",
+    "requiresDeveloperMode": true,
+    "userscriptToInstall": "OCS-5.5.2-鱼鱼版.user.js",
+    "questionBankJsonFile": "题库配置.txt"
+  }
+}

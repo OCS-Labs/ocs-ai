@@ -1,0 +1,18 @@
+* text=auto
+
+# Windows 脚本必须是 CRLF，否则 cmd.exe / wscript 会解析出错
+*.cmd   text eol=crlf
+*.bat   text eol=crlf
+*.vbs   text eol=crlf
+*.ps1   text eol=crlf
+
+# 脚本与文档统一 LF（与仓库现状一致，避免 diff 全红）
+*.mjs   text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+*.txt   text eol=lf
+.gitignore text eol=lf
+
+# 补丁文件必须逐字节保留 LF，否则 git apply 会报 corrupt patch
+*.patch -text

@@ -1,0 +1,4 @@
+# 开机自动打开的课程页（只读第一行非 # 内容；改课程就改这一行）
+# 仓库内是示例地址（课程参数已打码）；请用你自己的课程页整条 URL 覆盖下一行。
+# 填法：登录学习通后进入课程任务点页，把地址栏整条 URL 复制过来，覆盖第 4 行。
+https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=REPLACE_ME_CHAPTERID&courseId=REPLACE_ME_COURSEID&clazzid=REPLACE_ME_CLAZZID&cpi=REPLACE_ME_CPI&enc=REPLACE_ME_ENC&mooc2=1&hidetype=0&fanyaVersion=0&openc=REPLACE_ME_OPENC

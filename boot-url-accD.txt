@@ -1,0 +1,4 @@
+# 第四账号（accD）启动时打开的课程页（只读第一行非 # 内容；改课程就改那一行）。
+# 仓库内是示例地址（课程参数已打码）；请用你自己的课程页整条 URL 覆盖下一行。
+# 更推荐写进 boot-url-accD.local.txt（已被 gitignore，不会把课程参数提交进仓库）；本文件保持占位即可。
+https://mooc1.chaoxing.com/mycourse/studentstudy?chapterId=REPLACE_ME_CHAPTERID&courseId=REPLACE_ME_COURSEID&clazzid=REPLACE_ME_CLAZZID&cpi=REPLACE_ME_CPI&enc=REPLACE_ME_ENC&mooc2=1&hidetype=0&fanyaVersion=0&openc=REPLACE_ME_OPENC

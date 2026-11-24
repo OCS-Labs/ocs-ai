@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>人脸二维码 · 鱼鱼中继</title>
+<style>
+body{font:14px/1.6 system-ui,"Microsoft YaHei";margin:0;background:#f6f7f9;color:#1f2328}
+header{background:#111827;color:#fff;padding:14px 20px}
+main{max-width:900px;margin:18px auto;padding:0 16px}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px 18px;margin-bottom:14px}
+button{font:inherit;padding:8px 18px;border-radius:8px;border:0;background:#2563eb;color:#fff;cursor:pointer}
+button.sec{background:#fff;color:#111827;border:1px solid #d0d7de}
+button.sm{font-size:12.5px;padding:4px 10px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.hint{color:#6b7280;font-size:12.5px}
+.ok{color:#047857}.bad{color:#b91c1c}.warn{color:#b45309}
+code{background:#f3f4f6;padding:1px 5px;border-radius:4px}
+#qr{max-width:320px;width:100%;border:1px solid #e5e7eb;border-radius:8px;margin-top:10px}
+input,select{font:inherit;padding:6px 8px;border:1px solid #d0d7de;border-radius:8px;width:100%;box-sizing:border-box}
+label{font-size:12.5px;color:#6b7280;display:block;margin-bottom:3px}
+.ch{display:grid;grid-template-columns:150px 1fr 130px 1fr 150px;gap:8px;align-items:end;margin-bottom:10px;padding:10px;border:1px dashed #e5e7eb;border-radius:10px}
+.ch .full{grid-column:1/-1}
+.atrow{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.atrow .atf{flex:1 1 220px;min-width:180px}
+.ck{display:flex;align-items:center;gap:6px;margin:0;color:#1f2328;font-size:13px}
+.ch2{display:grid;grid-template-columns:150px 1fr;gap:8px;align-items:end;margin-bottom:10px;padding:10px;border:1px dashed #e5e7eb;border-radius:10px}
+.chacts{display:flex;gap:6px;flex-wrap:wrap}
+@media (max-width:860px){.ch{grid-template-columns:1fr 1fr}.ch2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><b>人脸二维码管理</b> <span style="opacity:.75;font-size:13px">超星弹人脸时自动取码并送到你的群/微信（页面每 3 秒刷新状态）</span></header>
+<main>
+
+<div class="card">
+  <div id="stat" class="hint">状态加载中…</div>
+  <div style="margin-top:10px">
+    <button id="cap" onclick="capture()">立即截取并送达</button>
+    <span id="msg" class="hint" style="margin-left:8px"></span>
+  </div>
+</div>
+
+<div class="card" id="qrCard" style="display:none">
+  <div class="hint" id="qrMeta"></div>
+  <img id="qr" alt="人脸验证二维码">
+  <div id="deliver" class="hint" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <div style="font-weight:600;margin-bottom:4px">送达通道</div>
+  <div class="hint" style="margin-bottom:12px">
+    推荐用<b>群机器人</b>：建个只有自己的群，加一个自定义机器人就能拿到地址，<b>不用注册、不用实名</b>。
+    钉钉/企业微信能在消息里直接显示二维码图片；飞书只能发链接（点开看）。<br>
+    <b>可以配多个机器人</b>：同类型的渠道会全部一起发，互不覆盖。
+    <b>绑定账号</b>填账号 id（如 <code>default</code> / <code>accB</code>）＝只收这个账号的码；<b>留空</b>＝所有账号的码都发到这里。<br>
+     钉钉渠道可以填 <b>@ 手机号</b>：发二维码时会 @ 这些人（手机号必须是该群成员），消息里也会带上<b>发送时间</b>。
+  </div>
+  <div id="accCover" class="hint" style="margin-bottom:12px"></div>
+  <div id="chList"></div>
+  <div style="margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <select id="addType" style="width:190px">
+      <option value="dingtalk">钉钉群机器人</option>
+      <option value="wecom">企业微信群机器人</option>
+      <option value="feishu">飞书群机器人</option>
+      <option value="sct">Server酱（微信，5 条/天）</option>
+      <option value="pushplus">pushplus（微信，需实名）</option>
+    </select>
+    <button class="sec" onclick="addCh()">添加一个渠道</button>
+    <button onclick="saveCh()">保存并立即生效</button>
+    <span id="chMsg" class="hint"></span>
+  </div>
+</div>
+
+<div class="card">
+  <div style="font-weight:600;margin-bottom:10px">自动取码</div>
+  <div class="ch2">
+    <div>
+      <label>开关</label>
+      <select id="autoOn"><option value="1">开启（推荐）</option><option value="0">关闭</option></select>
+    </div>
+    <div>
+      <label>检查间隔（毫秒，1000–60000）</label>
+      <input id="autoMs" type="number" min="1000" max="60000" step="500" value="3000">
+    </div>
+  </div>
+  <div class="ch2">
+    <div>
+      <label>二维码失效时自动点「刷新」</label>
+      <select id="autoRefresh"><option value="1">开启（推荐）</option><option value="0">关闭</option></select>
+    </div>
+    <div>
+      <label>同一个弹窗最多自动重推几次（1–50，防刷屏）</label>
+      <input id="redeliverMax" type="number" min="1" max="50" step="1" value="5">
+    </div>
+    <div>
+      <label>推满后每隔多久仍放行一张新码（毫秒，0=关闭，默认 600000=10 分钟）</label>
+      <input id="repushEveryMs" type="number" min="0" max="7200000" step="60000" value="600000">
+    </div>
+    <div>
+      <label>同一弹窗总推送硬上限（1–200，默认 50）</label>
+      <input id="repushHardCap" type="number" min="1" max="200" step="1" value="50">
+    </div>
+  </div>
+  <div class="hint">
+    开启后中继每隔几秒检查一次各账号浏览器里有没有人脸弹窗，检测到「可用的二维码」就自动取图并送达，
+    同一张二维码只送一次。关掉之后只能在本页手动点「立即截取并送达」。<br>
+    超星的人脸二维码实测有效期约 <b>5 分钟</b>（2026-11-23 两次采样：换码后 301s / 303s 出现「二维码已失效」遮罩），用完就变成「二维码已失效」。上面的开关打开后，中继发现码失效会<b>替你点页面上那个「刷新」按钮</b>
+    换一张新码，再把新码推一次 —— 人不在电脑前也扫得到。同一个弹窗最多自动推 N 次（默认 5 次，可在上方调整，例如 12 次），推满后只继续自动刷新、不再重复提醒；但如果人一直没扫，中继会在「兜底间隔」（默认 10 分钟）之后再推一张<b>新码</b>，直到硬上限（默认 50 条）——既不会因为上限把这一段视频的码彻底断掉，也不会一张死码把群刷爆。
+  </div>
+</div>
+
+<div class="card">
+  <div class="hint">
+    二维码取到后先传到免注册图床 litterbox（1 小时自动过期），再推到上面配的渠道。<br>
+    群机器人地址在群设置里「机器人 → 添加 → 自定义机器人」拿到，形如
+    <code>https://oapi.dingtalk.com/robot/send?access_token=...</code>。<br>
+    钉钉机器人若开了「自定义关键词」，关键词请填<b>人脸</b>（消息标题里就带这个词）。
+  </div>
+</div>
+
+</main>
+<script>
+function escHtml(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+var LABEL = {dingtalk:'钉钉群机器人', wecom:'企业微信群机器人', feishu:'飞书群机器人', sct:'Server酱', pushplus:'pushplus'};
+var TYPES = ['dingtalk','wecom','feishu','sct','pushplus'];
+var PH = {
+  dingtalk:'https://oapi.dingtalk.com/robot/send?access_token=...',
+  wecom:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+  feishu:'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+  sct:'SCT 开头的 sendKey',
+  pushplus:'pushplus token'
+};
+var rows = [];
+
+async function refreshStatus(){
+  try{
+    const j = await (await fetch('/api/face/status')).json();
+    const p = j.popup || {};
+    const ports = j.cdpPorts && j.cdpPorts.length ? j.cdpPorts : [j.cdpPort];
+    const rf = (j.auto && j.auto.refresh) || {};
+    const parts = [];
+    // 三种状态要分开说：有可用码 / 弹窗在但码已失效（中继正在自动刷新）/ 根本没弹窗
+    var popDesc = '：各端口都未检测到弹窗';
+    if (p.found) {
+      popDesc = '：<span class="ok">检测到人脸二维码</span>（端口 ' + escHtml(j.cdpPort) + '，账号 ' + escHtml(j.popupAccount || '未知') + '）';
+    } else if (p.present && p.expired) {
+      popDesc = '：<span class="warn">人脸弹窗在，但二维码已失效</span>（端口 ' + escHtml(j.cdpPort) + '，账号 ' + escHtml(j.popupAccount || '未知') + '，'
+        + (rf.enabled ? '自动点「刷新」中…' : '自动刷新已关闭，得手动点页面上的「刷新」') + '）';
+    } else if (p.present) {
+      popDesc = '：<span class="warn">人脸弹窗在，但取不到二维码</span>（端口 ' + escHtml(j.cdpPort) + '，账号 ' + escHtml(j.popupAccount || '未知') + '）';
+    }
+    parts.push('CDP ' + ports.join(' / ') + popDesc);
+    if (p.tried && p.tried.length) {
+      const detail = p.tried.map(function(t){
+        return escHtml(t.port) + '(' + escHtml(t.account || '?') + ')=' + (t.error ? escHtml(String(t.error).slice(0, 40)) : (t.found ? '有弹窗' : (t.noTarget ? '无超星页面' : (t.expired ? '码已失效' : (t.present ? '弹窗未显示' : '无弹窗')))));
+      }).join('，');
+      parts.push('<br>端口探测：' + detail);
+    }
+    const nf = j.notify || {};
+    if (nf.configured) {
+      parts.push('<br>送达通道：<span class="ok">已配置</span>（' + (nf.channels || []).map(function(c){ return escHtml(c.type) + '@' + escHtml(c.account || '全部账号'); }).join('、') + '），图床 ' + escHtml(nf.imageHost || ''));
+    } else {
+      parts.push('<br>送达通道：<span class="bad">未配置，二维码送不出去</span>');
+      if (nf.reasons && nf.reasons.length) parts.push('<br><span class="bad">缺：' + nf.reasons.map(escHtml).join('；') + '</span>');
+    }
+    if (nf.accounts && nf.accounts.length) {
+      parts.push('<br>账号覆盖：' + nf.accounts.map(function(a){
+        var tag = a.covered ? '<span class="ok">有通道</span>' : '<span class="bad">没通道</span>';
+        return escHtml(a.id) + (a.label && a.label !== a.id ? '(' + escHtml(a.label) + ')' : '') + ' ' + tag;
+      }).join('、'));
+    }
+    // 失效自动刷新：次数 / 最近一次 / 最近一次失败原因（点不动时要能看见为什么）
+    if (rf.enabled) {
+      parts.push('<br>失效自动刷新：<span class="ok">已开启</span>，累计自动刷新 ' + (rf.count || 0) + ' 次'
+        + (rf.lastAt ? '（最近 ' + new Date(rf.lastAt).toLocaleTimeString() + '）' : '')
+        + '；同弹窗重推上限 ' + (rf.redeliverMax || 5) + ' 次' + (rf.skippedDeliveries ? '，已限流 ' + rf.skippedDeliveries + ' 次' : ''));
+    } else {
+      parts.push('<br>失效自动刷新：<span class="bad">已关闭</span>（二维码过期后不会自动点刷新）');
+    }
+    if (rf.lastError) parts.push('<br><span class="bad">最近刷新错误：' + escHtml(String(rf.lastError).slice(0, 160)) + '</span>');
+    const au = j.auto || {};
+    if (au.enabled) {
+      parts.push('<br>自动取码：<span class="ok">运行中</span>，每 ' + au.intervalMs + 'ms；累计触发 ' + (au.attempts || 0) + ' 次，成功送达 ' + (au.delivered || 0) + ' 次');
+    } else {
+      parts.push('<br>自动取码：<span class="bad">已关闭</span>（只能手动点按钮）');
+    }
+    if (au.lastError) parts.push('<br><span class="bad">最近错误：' + escHtml(String(au.lastError).slice(0, 160)) + '</span>');
+    const last = j.last;
+    if (last) {
+      parts.push('<br>最近一次：' + escHtml(last.tsLocal || '') + ' ' +
+        (last.delivered ? '<span class="ok">已送达（' + escHtml((last.deliverResult && last.deliverResult.via) || '') + ' / ' + escHtml((last.deliverResult && last.deliverResult.host) || '') + '）</span>'
+                        : '<span class="bad">未送达</span>' + (last.error ? '：' + escHtml(last.error) : '')));
+      var sent = last.deliverResult && last.deliverResult.sent;
+      if (sent && sent.length) {
+        parts.push('<br>送达明细：' + sent.map(function(s){
+          return escHtml(s.type) + '@' + escHtml(s.account || '全部账号') + (s.ok ? ' <span class="ok">成功</span>' : ' <span class="bad">失败</span>' + (s.detail ? '（' + escHtml(String(s.detail).slice(0, 60)) + '）' : ''));
+        }).join('、'));
+      }
+    }
+    document.getElementById('stat').innerHTML = parts.join(' ');
+  }catch(e){
+    document.getElementById('stat').innerHTML = '<span class="bad">状态获取失败：' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function loadChannels(){
+  try{
+    const j = await (await fetch('/api/face/notify')).json();
+    // account 空 = 全部账号，必须原样保留，不能当成 default
+    rows = (j.channels || []).map(function(c){
+      return {
+        id: c.id || '', type: c.type, account: c.account || '', name: c.name || '', secret: '', masked: c.masked || '', set: !!c.set,
+        atMobiles: (c.atMobiles || []).join(', '), atUserIds: (c.atUserIds || []).join(', '), atAll: !!c.atAll
+      };
+    });
+    document.getElementById('autoOn').value = j.auto ? '1' : '0';
+    document.getElementById('autoMs').value = j.autoIntervalMs || 3000;
+    document.getElementById('autoRefresh').value = j.autoRefresh === false ? '0' : '1';
+    document.getElementById('redeliverMax').value = j.redeliverMax || 5;
+    document.getElementById('repushEveryMs').value = (j.repushEveryMs === undefined ? 600000 : j.repushEveryMs);
+    document.getElementById('repushHardCap').value = j.repushHardCap || 50;
+    renderChannels();
+    renderAccCover(j.notify);
+  }catch(e){
+    document.getElementById('chMsg').innerHTML = '<span class="bad">读取配置失败：' + escHtml(e.message) + '</span>';
+  }
+}
+
+function renderAccCover(nf){
+  const box = document.getElementById('accCover');
+  if (!nf || !nf.accounts || !nf.accounts.length) { box.innerHTML = ''; return; }
+  var parts = nf.accounts.map(function(a){
+    return escHtml(a.id) + (a.label && a.label !== a.id ? '(' + escHtml(a.label) + ')' : '') + '：' +
+      (a.covered ? '<span class="ok">有通道</span>' : '<span class="bad">没有通道（这个账号的码送不出去）</span>');
+  });
+  var extra = (nf.reasons && nf.reasons.length) ? '<br><span class="bad">缺：' + nf.reasons.map(escHtml).join('；') + '</span>' : '';
+  box.innerHTML = '<b>账号覆盖情况</b>：' + parts.join('　｜　') + extra;
+}
+
+function renderChannels(){
+  const box = document.getElementById('chList');
+  if(!rows.length){ box.innerHTML = '<div class="hint" style="margin-bottom:8px">还没有配置任何渠道，二维码只会显示在本页。</div>'; return; }
+  let html = '';
+  for(let i=0;i<rows.length;i++){
+    const r = rows[i];
+    const ph = r.set ? ('已配置：' + (r.masked || '') + '（留空=不改）') : (PH[r.type] || '');
+    html += '<div class="ch">'
+      + '<div><label>渠道</label><select onchange="chType(' + i + ', this.value)">'
+      + TYPES.map(function(t){ return '<option value="' + t + '"' + (t === r.type ? ' selected' : '') + '>' + LABEL[t] + '</option>'; }).join('')
+      + '</select></div>'
+      + '<div><label>Webhook 地址 / 密钥</label><input value="' + escHtml(r.secret) + '" placeholder="' + escHtml(ph) + '" oninput="rows[' + i + '].secret=this.value"></div>'
+      + '<div><label>绑定账号（留空＝全部账号）</label><input value="' + escHtml(r.account) + '" placeholder="留空＝全部账号" oninput="rows[' + i + '].account=this.value"></div>'
+      + '<div><label>备注（群/机器人名字）</label><input value="' + escHtml(r.name) + '" placeholder="例如：第二账号群" oninput="rows[' + i + '].name=this.value"></div>'
+      + '<div><label>操作</label><div class="chacts">'
+      + '<button class="sec sm" onclick="testCh(' + i + ')">测试</button>'
+      + '<button class="sec sm" onclick="delCh(' + i + ')">删除</button>'
+      + '</div><div class="hint" id="testMsg' + i + '"></div></div>'
+      + (r.type === 'dingtalk'
+        ? '<div class="full"><div class="atrow">'
+          + '<div class="atf"><label>@ 手机号（逗号分隔，须为群成员）</label><input value="' + escHtml(r.atMobiles) + '" placeholder="例如：13800000000, 13900000000" oninput="rows[' + i + '].atMobiles=this.value"></div>'
+          + '<div class="atf"><label>@ 钉钉 userId（可选）</label><input value="' + escHtml(r.atUserIds) + '" placeholder="例如：manager1234, user5678" oninput="rows[' + i + '].atUserIds=this.value"></div>'
+          + '<div class="atf" style="flex:0 0 auto"><label>@ 所有人</label><label class="ck"><input type="checkbox" style="width:auto"' + (r.atAll ? ' checked' : '') + ' onchange="rows[' + i + '].atAll=this.checked"> 开启</label></div>'
+          + '</div><div class="hint" style="margin-top:6px">被 @ 的手机号 / userId 必须是<b>该群成员</b>，否则钉钉只显示脱敏的 @、不会提醒。@ 仅对钉钉群机器人生效；@ 所有人会打扰全群，慎用。</div></div>'
+        : '')
+      + '</div>';
+  }
+  box.innerHTML = html;
+}
+
+function chType(i, v){ rows[i].type = v; rows[i].set = false; rows[i].masked = ''; renderChannels(); }
+function delCh(i){ rows.splice(i, 1); renderChannels(); }
+function addCh(){
+  rows.push({ id: '', type: document.getElementById('addType').value, account: '', name: '', secret: '', masked: '', set: false, atMobiles: '', atUserIds: '', atAll: false });
+  renderChannels();
+}
+
+async function saveCh(){
+  const msg = document.getElementById('chMsg');
+  msg.textContent = '保存中…';
+  const payload = {
+    auto: document.getElementById('autoOn').value === '1',
+    autoIntervalMs: Number(document.getElementById('autoMs').value) || 3000,
+    autoRefresh: document.getElementById('autoRefresh').value === '1',
+    redeliverMax: Number(document.getElementById('redeliverMax').value) || 5,
+    repushEveryMs: document.getElementById('repushEveryMs').value === '' ? 600000 : (Number(document.getElementById('repushEveryMs').value) || 0),
+    repushHardCap: Number(document.getElementById('repushHardCap').value) || 50,
+    // account 空字符串 = 全部账号（服务端语义），不能再 fallback 成 default
+    channels: rows.map(function(r){
+      return {
+        id: r.id || '', type: r.type, account: String(r.account || '').trim(), name: String(r.name || '').trim(), masked: r.masked || '', webhook: r.secret || '',
+        atMobiles: String(r.atMobiles || '').trim(), atUserIds: String(r.atUserIds || '').trim(), atAll: !!r.atAll
+      };
+    })
+  };
+  try{
+    const r = await fetch('/api/face/notify', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(payload) });
+    const j = await r.json();
+    if (j.ok) {
+      msg.innerHTML = '<span class="ok">已保存 ' + (j.channels || []).length + ' 条，立即生效</span>';
+      await loadChannels();
+      refreshStatus();
+    } else {
+      msg.innerHTML = '<span class="bad">保存失败：' + escHtml(j.error || '') + '</span>';
+    }
+  }catch(e){
+    msg.innerHTML = '<span class="bad">请求失败：' + escHtml(e.message) + '</span>';
+  }
+}
+
+// 单条渠道测试：发一条纯文本测试消息，不上传图床、不触发自动取码
+async function testCh(i){
+  const r = rows[i];
+  const box = document.getElementById('testMsg' + i);
+  if (!box) return;
+  box.innerHTML = '发送中…';
+  const payload = {
+    id: r.id || '', type: r.type, account: String(r.account || '').trim(), webhook: r.secret || '',
+    atMobiles: String(r.atMobiles || '').trim(), atUserIds: String(r.atUserIds || '').trim(), atAll: !!r.atAll
+  };
+  try{
+    const resp = await fetch('/api/face/notify/test', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify(payload) });
+    const j = await resp.json();
+    if (j.ok) box.innerHTML = '<span class="ok">已发出，去群里看看</span>';
+    else box.innerHTML = '<span class="bad">失败：' + escHtml(j.error || '') + '</span>';
+  }catch(e){
+    box.innerHTML = '<span class="bad">请求失败：' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function capture(){
+  const btn = document.getElementById('cap');
+  const msg = document.getElementById('msg');
+  btn.disabled = true; msg.textContent = '截取中…';
+  try{
+    const j = await (await fetch('/api/face/capture', { method: 'POST' })).json();
+    if (!j.ok) {
+      msg.innerHTML = '<span class="bad">' + escHtml(j.error || '截取失败') + '</span>';
+      document.getElementById('qrCard').style.display = 'none';
+      return;
+    }
+    msg.innerHTML = '<span class="ok">截取成功（' + escHtml(j.via) + '）</span>' + (j.refreshed ? ' <span class="warn">二维码原本已失效，已替你点「刷新」换了新码</span>' : '');
+    document.getElementById('qrCard').style.display = '';
+    document.getElementById('qr').src = j.dataUrl;
+    document.getElementById('qrMeta').textContent = '取图方式：' + j.via + (j.info && j.info.pageUrl ? ' · 页面：' + j.info.pageUrl.slice(0, 80) : '');
+    const dv = j.deliver;
+    const sent = dv && dv.sent;
+    let extra = '';
+    if (sent && sent.length) {
+      extra = '<br>' + sent.map(function(s){
+        return escHtml(s.type) + '@' + escHtml(s.account || '全部账号') + (s.ok ? ' <span class="ok">成功</span>' : ' <span class="bad">失败</span>' + (s.detail ? '（' + escHtml(String(s.detail).slice(0, 80)) + '）' : ''));
+      }).join('、');
+    }
+    document.getElementById('deliver').innerHTML = dv
+      ? (dv.ok ? '<span class="ok">已送达：' + escHtml(dv.via) + '（图床 ' + escHtml(dv.host || '') + '），用时 ' + dv.latencyMs + 'ms</span>' + extra
+               : '<span class="bad">送达失败：' + escHtml(dv.detail) + '</span>' + extra)
+      : '';
+  }catch(e){
+    msg.innerHTML = '<span class="bad">请求失败：' + escHtml(e.message) + '</span>';
+  }finally{
+    btn.disabled = false;
+    refreshStatus();
+  }
+}
+
+loadChannels();
+refreshStatus();
+setInterval(refreshStatus, 3000);
+</script>
+</body>
+</html>

@@ -1,0 +1,105 @@
+diff --git a/packages/core/src/core/utils/dom.ts b/packages/core/src/core/utils/dom.ts
+index d1e2be6..a2200bd 100644
+--- a/packages/core/src/core/utils/dom.ts
++++ b/packages/core/src/core/utils/dom.ts
+@@ -62,3 +62,38 @@ export function domSearchAll<E extends RawElements>(
+ 	});
+ 	return obj;
+ }
++
++/**
++ * 判断元素是否真的"显示"在页面上。
++ *
++ * 与 `el.style.display !== 'none'` 的区别：会同时检查祖先链上的
++ * display / visibility / opacity，以及元素自身的盒子尺寸。
++ *
++ * 超星的人脸识别弹窗在收起后 DOM 结构仍然存在（#fcqrimg 的 src 也不清空），
++ * 只判断 src 或只判断内联 display 会产生假阳性。
++ */
++export function isElementShown(el: Element | null | undefined): boolean {
++	if (!el) return false;
++
++	// 祖先链（含自身）不允许出现 display:none / visibility:hidden / opacity:0
++	let node: Element | null = el;
++	while (node) {
++		const view = node.ownerDocument?.defaultView;
++		if (view) {
++			const style = view.getComputedStyle(node);
++			if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') {
++				return false;
++			}
++		} else if ((node as HTMLElement).style?.display === 'none') {
++			// 元素所在文档已卸载等情况，退回内联样式判断
++			return false;
++		}
++		node = node.parentElement;
++	}
++
++	// 自身盒子必须有尺寸（覆盖 0x0 或被裁剪的情况）
++	const rect = (el as HTMLElement).getBoundingClientRect?.();
++	if (rect && rect.width === 0 && rect.height === 0) return false;
++
++	return true;
++}
+diff --git a/packages/scripts/src/projects/cx.ts b/packages/scripts/src/projects/cx.ts
+index 8d2e5d3..c582275 100644
+--- a/packages/scripts/src/projects/cx.ts
++++ b/packages/scripts/src/projects/cx.ts
+@@ -9,7 +9,8 @@ import {
+ 	splitAnswer,
+ 	domSearch,
+ 	domSearchAll,
+-	SearchInformation
++	SearchInformation,
++	isElementShown
+ } from '@ocsjs/core';
+ import { crackFont, collectChars, decryptElements, extractFontFromStyle, loadRefTable } from '../utils/font-decrypt';
+ import { $modal, h, $store, MessageElement, Project, Script, $el, $gm, $$el, $ui, cors, $message } from 'easy-us';
+@@ -2742,28 +2743,36 @@ async function readerAndFillHandle(searchInfos: SearchInformation[], list: HTMLE
+ 
+ function hasFaceRecognition() {
+ 	// 人脸元素有时候 src 属性为空字符串，所以这里需要判断 src 是否为空字符串，如是则人脸识别会出现。
++	// 另外超星在弹窗收起后并不会清空 src（实测：元素仍有 src，但祖先 .chapterVideoFaceQrMaskDiv 为 display:none、盒子 0x0），
++	// 所以必须同时确认元素真的显示着，否则会把"没弹窗"误判成"检测到人脸识别"。
+ 	const faces = $$el<HTMLImageElement>('#fcqrimg', top?.document);
+-	let active = false;
+ 	for (const face of faces) {
+-		const src = face.getAttribute('src');
+-		if (src) {
+-			active = true;
+-			break;
++		if (face.getAttribute('src') && isElementShown(face)) {
++			return true;
+ 		}
+ 	}
+-	return active;
++	return false;
++}
++
++/**
++ * 人脸弹窗容器是否正在显示。
++ * 容器本身不可见时，再看内部的二维码 / 视频元素，兼容两种弹窗结构。
++ */
++function isFaceMaskShown(mask: HTMLElement): boolean {
++	if (isElementShown(mask)) return true;
++	const inner = mask.querySelector<HTMLElement>('#fcqrimg, .faceCollectQrPopVideo');
++	return !!inner && isElementShown(inner);
+ }
+ 
+ function hasNewFaceRecognition() {
+ 	const faces = $$el<HTMLImageElement>('.chapterVideoFaceMaskDiv', top?.document);
+-	let active = false;
+ 	for (const face of faces) {
+-		if (face.style.display !== 'none') {
+-			active = true;
+-			break;
++		// 只判断内联 style.display 会漏掉"祖先 display:none / class 隐藏"的情况（收起后的弹窗就是这种状态）
++		if (isFaceMaskShown(face)) {
++			return true;
+ 		}
+ 	}
+-	return active;
++	return false;
+ }
+ 
+ /**

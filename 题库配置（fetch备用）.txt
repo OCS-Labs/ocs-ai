@@ -1,0 +1,1 @@
+[{"name":"AI-DeepSeek","url":"http://127.0.0.1:8787/answer","method":"post","type":"fetch","contentType":"json","responseType":"json","headers":{"Content-Type":"application/json"},"data":{"title":"${title}","options":"${options}","type":"${type}"},"handler":"return (res)=> [[res.question, res.answer]]"}]

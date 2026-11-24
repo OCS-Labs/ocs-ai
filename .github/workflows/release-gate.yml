@@ -1,0 +1,151 @@
+name: release-gate
+
+# 云端闸门：隐私门禁 → 版本一致性 → 单测 → 打 tag / 建 Release
+# 本地未提交的改动 Actions 看不到，推送由本机调度器负责；这里做"推上来之后的二次校验"。
+# 门禁规则只有一份：scripts/gate-rules.json，匹配器 scripts/privacy-gate.mjs 与本机共用。
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      changed_mjs: ${{ steps.diff.outputs.changed_mjs }}
+    steps:
+      - name: 检出（全历史，用于计算变更集）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 计算变更文件集合
+        id: diff
+        run: |
+          set -euo pipefail
+          before='${{ github.event.before }}'
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ]; then
+            echo "首推/强制推送：按全量文件处理"
+            git -c core.quotePath=false ls-tree -r --name-only '${{ github.sha }}' > /tmp/changed.txt
+            git hash-object -t tree /dev/null > /tmp/base.txt
+          else
+            git -c core.quotePath=false diff --name-only "$before" '${{ github.sha }}' > /tmp/changed.txt
+            echo "$before" > /tmp/base.txt
+          fi
+          echo "变更文件数：$(wc -l < /tmp/changed.txt)"
+          sed 's/^/  - /' /tmp/changed.txt
+          if grep -qE '\.mjs$' /tmp/changed.txt; then
+            echo "changed_mjs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed_mjs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 隐私门禁（L1 路径 + L2 新增行）
+        run: |
+          set -euo pipefail
+          base=$(cat /tmp/base.txt)
+          git -c core.quotePath=false diff -U0 "$base" '${{ github.sha }}' -- . > /tmp/patch.txt || true
+          { grep -E '^\+' /tmp/patch.txt | grep -vE '^\+\+\+' | cut -c2- || true; } > /tmp/added.txt
+          echo "新增行数：$(wc -l < /tmp/added.txt)"
+          node scripts/privacy-gate.mjs --changed /tmp/changed.txt --added /tmp/added.txt
+
+      - name: 版本一致性
+        id: ver
+        run: node scripts/check-version.mjs
+
+  test:
+    needs: gate
+    if: needs.gate.outputs.changed_mjs == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: 人脸重推单测
+        run: node tests/face-repush.test.mjs
+
+  release:
+    needs: [gate, test]
+    if: |
+      always() && needs.gate.result == 'success' &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 幂等检查（tag 是否已存在）
+        id: chk
+        run: |
+          set -euo pipefail
+          tag='${{ needs.gate.outputs.tag }}'
+          if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
+            echo "tag $tag 已存在，跳过发布（幂等）"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 建 release 分支
+        if: steps.chk.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ref="refs/heads/release/${{ needs.gate.outputs.tag }}"
+          if git ls-remote --heads origin "$ref" | grep -q .; then
+            echo "分支 $ref 已存在，跳过"
+          else
+            gh api -X POST "repos/${{ github.repository }}/git/refs" \
+              -f ref="$ref" -f sha='${{ github.sha }}' > /dev/null
+            echo "已创建分支 $ref"
+          fi
+
+      - name: 提炼 Release Notes（取 CHANGELOG 当前版段）
+        env:
+          VER: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.VER;
+            const lines = fs.readFileSync("docs/CHANGELOG.md", "utf8").split(/\r?\n/);
+            const start = lines.findIndex((l) => l.startsWith("### v" + ver));
+            if (start < 0) { console.error("找不到版本段 v" + ver); process.exit(1); }
+            let end = lines.length;
+            for (let i = start + 1; i < lines.length; i++) {
+              if (lines[i].startsWith("### v")) { end = i; break; }
+            }
+            const body = lines.slice(start + 1, end).join("\n").trim();
+            fs.writeFileSync("/tmp/notes.md", body + "\n\n---\n\n完整说明见 docs/CHANGELOG.md\n");
+            console.log("Release Notes 行数：" + body.split("\n").length);
+          '
+
+      - name: 打 tag + 建 Release（同一 job，避免 GITHUB_TOKEN 不触发下游）
+        if: steps.chk.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag='${{ needs.gate.outputs.tag }}'
+          gh release create "$tag" \
+            --target '${{ github.sha }}' \
+            --title "$tag" \
+            --notes-file /tmp/notes.md
+          echo "已发布 $tag"
