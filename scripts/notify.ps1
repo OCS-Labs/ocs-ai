@@ -11,10 +11,17 @@
 
 $script:MailDir = Join-Path $env:LOCALAPPDATA "ocs-ai-release"
 $script:MailBlob = Join-Path $script:MailDir "mail.dpapi"
+# 多槽位：main = mail.dpapi（主发件箱）；其余槽位 = mail-<slot>.dpapi（如 fallback）
+function Get-MailBlob([string]$slot = "main") {
+    if ([string]::IsNullOrWhiteSpace($slot) -or $slot -eq "main") { return $script:MailBlob }
+    $safe = ($slot -replace '[^A-Za-z0-9_-]', '')
+    if ([string]::IsNullOrEmpty($safe)) { throw "非法槽位名：$slot" }
+    return (Join-Path $script:MailDir ("mail-" + $safe + ".dpapi"))
+}
 $script:PatBlob = Join-Path $script:MailDir "pat.dpapi"
 $script:RepoSlug = "OCS-Labs/ocs-ai"
 
-function Test-MailConfigured { return (Test-Path $script:MailBlob) }
+function Test-MailConfigured([string]$slot = "main") { return (Test-Path (Get-MailBlob $slot)) }
 
 function Unprotect-Blob([string]$path) {
     Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
@@ -23,9 +30,10 @@ function Unprotect-Blob([string]$path) {
     [Text.Encoding]::UTF8.GetString($p)
 }
 
-function Get-MailCredential {
-    if (-not (Test-Path $script:MailBlob)) { return $null }
-    try { return ((Unprotect-Blob $script:MailBlob) | ConvertFrom-Json) } catch { return $null }
+function Get-MailCredential([string]$slot = "main") {
+    $blob = Get-MailBlob $slot
+    if (-not (Test-Path $blob)) { return $null }
+    try { return ((Unprotect-Blob $blob) | ConvertFrom-Json) } catch { return $null }
 }
 
 function Send-RelayMail {

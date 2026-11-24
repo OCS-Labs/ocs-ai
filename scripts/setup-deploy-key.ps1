@@ -8,7 +8,7 @@
   沙箱只允许写工作区，写 C:\Users\<你>\.ssh 会被拒绝。
 
   用法：
-    powershell -NoProfile -ExecutionPolicy Bypass -File D:\OCS-AI答题包\scripts\setup-deploy-key.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File D:\OCS-Labs\ocs-ai\scripts\setup-deploy-key.ps1
 #>
 [CmdletBinding()]
 param(

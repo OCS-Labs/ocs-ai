@@ -29,9 +29,10 @@
 | 文件 | 说明 |
 | --- | --- |
 | `server.mjs` | 中继主程序（Node，零依赖）：`GET /health`、`POST /answer` |
+| `mailer.mjs` | 零依赖 SMTP 发信（Node 原生 `net`/`tls`）：给「QQ 邮箱」渠道发内嵌二维码的邮件；凭证只从 DPAPI 或环境变量读，代码里没有任何账号 |
 | `config.json` | 配置：`apiKey` / `port` / `answerModel` / 计价 |
 | `node/node.exe` | 官方 Node.js v24 运行时（OpenJS Foundation 数字签名） |
-| `OCS-5.5.2-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.5.2，MIT，作者 enncy） |
+| `OCS-5.6.1-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.1，MIT，作者 enncy） |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
 | `watchdog.vbs` | 每 10 分钟健康检查，挂了自动拉起 |
 | `install.ps1` / `安装.cmd` | 交互安装 |
@@ -39,11 +40,11 @@
 | `使用教程.pdf` / `.md` | 教程 |
 | `manifest.json` | 机器可读元数据 |
 | `校验与说明.md` | SHA256 校验值、为什么杀软会误报 |
-| `tests/face-repush.test.mjs` | 单元测试：从 `server.mjs` 抠出纯函数 `faceRepushDecision` 逐例验证（`node tests/face-repush.test.mjs`，10 例） |
+| `tests/*.test.mjs` | 单元测试（零框架，`node tests/xxx.test.mjs`）：`face-repush`（重推判定，10 例）、`face-retry`（重试与退避）、`completion-hybrid`（混合完成判定） |
 | `docs/文件索引.md` | 全部受控文件的用途索引、改名风险、移动前的检查清单 |
 | `docs/CHANGELOG.md` | 更新记录（v1.3.0 起，最新在前），从本文件拆出 |
 | `mobile-monitor/` | 手机监控方案（**纯文档，未实现**）：`README.md` 已定决策与已知事实、`PLAN.md` 背景、`EXECUTION.md` 执行手册（P0–P5、安全约束、测试与回滚） |
-| `scripts/` | 发布自动化：`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性校验 |
+| `scripts/` | 发布自动化：`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性校验；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 是本机通知通道（凭证在 DPAPI，不入库） |
 | `.github/workflows/release-gate.yml` | 云端发布闸门：隐私门禁 → 版本一致性 → 单测 → 打 tag / 建 Release |
 
 > 说明：本机调试用的临时探针/看护脚本（CDP 采样、二维码寿命统计等）放在 `.watch/`，已被 `.gitignore` 忽略、**不入库**；`docs/` 里提到 `.watch/*.mjs` 指的就是这些本地脚本，按文中描述可重写。
@@ -64,12 +65,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.0.0 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.0.1 的改动就在该文件开头。
 
 ## 许可
 
 - 本仓库自有代码（`server.mjs`、安装脚本、文档）：MIT，见 `LICENSE`；
-- 打包的 `OCS-5.5.2-鱼鱼版.user.js`（鱼鱼补丁版 5.5.2）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
+- 打包的 `OCS-5.6.1-鱼鱼版.user.js`（鱼鱼补丁版 5.6.1）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
 - 打包的 `node.exe`：MIT，OpenJS Foundation。
 
 ## 声明

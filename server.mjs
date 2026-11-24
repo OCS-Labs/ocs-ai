@@ -12,7 +12,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import crypto from 'node:crypto'
+import os from 'node:os'
 import { findFacePopup, captureFaceQr, refreshFaceQr } from './face.mjs'
+import { readMailCred, smtpSend, mailCredReady } from './mailer.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CONFIG_FILE = path.join(here, 'config.json')
@@ -21,7 +23,7 @@ const USAGE_FILE = path.join(here, 'usage.log')
 // 用户脚本可能随升级改名（例如 OCS-5.8.0-鱼鱼版.user.js）。
 // 每次请求都重新扫描包目录下的 OCS-*.user.js，取「版本号最高，其次 mtime 最新」的一个；
 // 一个都扫不到时退回历史固定文件名，保证旧用法不炸。
-const USERSCRIPT_FALLBACK = 'OCS-5.5.2-鱼鱼版.user.js'
+const USERSCRIPT_FALLBACK = 'OCS-5.6.1-鱼鱼版.user.js'
 function resolveUserscript() {
   const cands = []
   try {
@@ -41,7 +43,7 @@ function resolveUserscript() {
   try {
     const full = path.join(here, USERSCRIPT_FALLBACK)
     const st = fs.statSync(full)
-    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.5.2', ver: 5005002 }
+    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.6.1', ver: 5006001 }
   } catch { return null }
 }
 
@@ -548,11 +550,12 @@ function faceNotifyState() {
   // 2026-11-24：litterbox 被 BunkerWeb 按 IP 封了（412/403），必须有第二家免注册图床兜底
   if (!imgbbKey) notes.push('imgbbKey 未配置，二维码图片走免注册的 litterbox，失败自动降级 freeimage.host（链接 1 小时过期）')
   // 各类型对应的「密钥字段名」；webhook 类统一叫 webhook，但 url/sendKey/token 也兼容
-  const KEY_FIELD = { sct: 'sendKey', pushplus: 'token', dingtalk: 'webhook', wecom: 'webhook', feishu: 'webhook' }
+  const KEY_FIELD = { sct: 'sendKey', pushplus: 'token', dingtalk: 'webhook', wecom: 'webhook', feishu: 'webhook', email: 'to' }
   for (const c of channels) {
     const type = String(c.type || '').trim()
-    const key = String(c.sendKey || c.token || c.webhook || c.url || '').trim()
-    if (!key) { reasons.push('渠道 ' + (type || '未知') + ' 的 ' + (KEY_FIELD[type] || 'webhook') + ' 为空'); continue }
+    const key = String(c.sendKey || c.token || c.webhook || c.url || c.to || '').trim()
+    // 邮件渠道的「收件人」留空是合法的：默认发给发件人自己
+    if (!key && type !== 'email') { reasons.push('渠道 ' + (type || '未知') + ' 的 ' + (KEY_FIELD[type] || 'webhook') + ' 为空'); continue }
     if (!KEY_FIELD[type]) { reasons.push('渠道类型 ' + type + ' 还不支持'); continue }
     usable.push({ type, account: String(c.account || '') || '(全部账号)' })
   }
@@ -593,15 +596,19 @@ function faceChannelsPublic() {
   const fn = cfg.faceNotify && typeof cfg.faceNotify === 'object' ? cfg.faceNotify : {}
   const list = Array.isArray(fn.channels) ? fn.channels : []
   return list.filter((c) => c && typeof c === 'object').map((c) => {
-    const secret = String(c.sendKey || c.token || c.webhook || c.url || '').trim()
+    const type = String(c.type || '').trim()
+    const isMail = type === 'email'
+    // 邮件的密钥不是密钥而是收件人，打码没有意义，直接回显（方便核对发给谁）
+    const secret = String(c.sendKey || c.token || c.webhook || c.url || c.to || '').trim()
     const at = faceAtConfig(c)
     return {
-      type: String(c.type || ''),
+      type: type,
       id: channelId(c),
       name: String(c.name || ''),
       account: String(c.account || ''),
-      set: Boolean(secret),
-      masked: maskSecret(secret),
+      set: isMail ? true : Boolean(secret),
+      masked: isMail ? '' : maskSecret(secret),
+      to: isMail ? String(c.to || '').trim() : '',
       atMobiles: at.mobiles,
       atUserIds: at.userIds,
       atAll: at.atAll,
@@ -615,10 +622,182 @@ const FACE_STATE = {
   busy: false,      // 是否正在截取/送达中
 }
 
+// 送达流水（只有 sendFaceQR 会写；内存态，重启即清）
+// 为什么要单独记：抓码成功 ≠ 送到了。页面只显示「弹窗检测」时，通道坏掉完全看不出来，
+// 而失败痕迹只落在 usage.log 和 monitor/alerts/face-notify.txt 里，没人会去翻。
+const FACE_DELIVERY = {
+  lastOk: null,     // { ts, tsLocal, account, via, host, detail }
+  lastFail: null,   // { ts, tsLocal, account, error }
+  okCount: 0,
+  failCount: 0,
+}
+function noteDelivery(ok, info = {}) {
+  const rec = { ts: Date.now(), tsLocal: isoLocal(), account: info.account || '', via: info.via || '' }
+  if (ok) {
+    FACE_DELIVERY.okCount++
+    FACE_DELIVERY.lastOk = { ...rec, host: info.host || '', detail: info.detail || '' }
+  } else {
+    FACE_DELIVERY.failCount++
+    FACE_DELIVERY.lastFail = { ...rec, error: String(info.error || '') .slice(0, 300) }
+  }
+}
+
+// 两个发件箱的"配没配"状态：读 DPAPI 要起一次 powershell，太贵，不能跟着 3 秒轮询跑。
+// 所以做成 10 分钟 TTL 的懒探测：有人问就返回上次结果，过期了在后台刷新一次。
+const MAIL_SLOT_INFO = { at: 0, probing: false, main: null, fallback: null }
+const MAIL_SLOT_TTL = 10 * 60 * 1000
+function refreshMailSlots() {
+  if (MAIL_SLOT_INFO.probing) return
+  MAIL_SLOT_INFO.probing = true
+  Promise.all([mailCredReady(here, 'main'), mailCredReady(here, 'fallback')])
+    .then(([m, f]) => {
+      MAIL_SLOT_INFO.main = m
+      MAIL_SLOT_INFO.fallback = f
+      MAIL_SLOT_INFO.at = Date.now()
+    })
+    .catch(() => {})
+    .then(() => { MAIL_SLOT_INFO.probing = false })
+}
+function mailSlotsSnapshot() {
+  if (Date.now() - MAIL_SLOT_INFO.at > MAIL_SLOT_TTL) refreshMailSlots()
+  const pick = (x) => (x ? { ok: !!x.ok, slot: x.slot, account: x.account || '', host: x.host || '', error: x.ok ? '' : String(x.error || '').slice(0, 160) } : null)
+  return {
+    main: pick(MAIL_SLOT_INFO.main),
+    fallback: pick(MAIL_SLOT_INFO.fallback),
+    checkedAt: MAIL_SLOT_INFO.at ? new Date(MAIL_SLOT_INFO.at).toISOString() : '',
+  }
+}
+
 // 数据 URL → PNG Buffer（face.mjs 的 captureFaceQr 只回 data URL）
 function dataUrlToBuffer(dataUrl) {
   const m = String(dataUrl || '').match(/^data:image\/[^;]+;base64,(.+)$/s)
   return m ? Buffer.from(m[1], 'base64') : null
+}
+
+// ---------------- 局域网直连图（方案 B） ----------------
+//
+// 问题：钉钉 markdown 里的 `![](https://i.ibb.co/...)` 是**手机客户端自己去拉图**，
+// 家里 WiFi 到境外 CDN 不可达时图片就是空白（换流量就正常）。图床换来换去都在境外，
+// 治不了根。
+//
+// 方案：中继自己把二维码落到本地 tmp/face-img/，再用**局域网地址**给图片——
+// 手机和电脑在同一个 WiFi 下，直连电脑即可，一个字节都不过公网。
+// 同时保留图床链接作为备选（人在外面用流量时点链接）。
+//
+// 安全：这张图单独开一个 8788 端口的只读小服务（0.0.0.0），
+// 只认 /face-img/<16位hex>.png，别的路径一律 404；主中继仍然只听 127.0.0.1，
+// 不把整套 API 暴露到局域网。
+const FACE_IMG_DIR = path.join(here, 'tmp', 'face-img')
+let FACE_LAN_URL = ''
+
+function lanIPv4() {
+  try {
+    const nets = os.networkInterfaces()
+    // 虚拟机 / 容器 / VPN 的网卡地址手机根本连不上，按名字排掉
+    const VIRTUAL = /vmware|virtualbox|vethernet|hyper-v|wsl|docker|loopback|tap|tun|npcap|vpn/i
+    const cands = []
+    for (const key of Object.keys(nets)) {
+      if (VIRTUAL.test(key)) continue
+      for (const n of nets[key] || []) {
+        if (n && n.family === 'IPv4' && !n.internal) cands.push(n.address)
+      }
+    }
+    // 家用路由器几乎都是 192.168.x，其次 10.x；172.16-31 常见于虚拟网段，排最后
+    const rank = (a) => (/^192\.168\./.test(a) ? 0 : /^10\./.test(a) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(a) ? 2 : 3)
+    cands.sort((x, y) => rank(x) - rank(y))
+    return cands[0] || ''
+  } catch {
+    return ''
+  }
+}
+
+function faceImgPort() {
+  return Math.max(0, Number((cfg.faceNotify && cfg.faceNotify.imgPort) || 0) || 0)
+}
+
+function saveFaceImage(pngBuffer) {
+  try {
+    if (!pngBuffer || !pngBuffer.length) return ''
+    fs.mkdirSync(FACE_IMG_DIR, { recursive: true })
+    const name = crypto.createHash('sha1').update(pngBuffer).digest('hex').slice(0, 16) + '.png'
+    const file = path.join(FACE_IMG_DIR, name)
+    if (!fs.existsSync(file)) fs.writeFileSync(file, pngBuffer)
+    pruneFaceImages()
+    return name
+  } catch (e) {
+    log('face 本地图落盘失败：' + e.message)
+    return ''
+  }
+}
+
+// 只留最近 1 小时的图：二维码 5 分钟就失效，留久了没意义还占地
+function pruneFaceImages() {
+  try {
+    const now = Date.now()
+    for (const f of fs.readdirSync(FACE_IMG_DIR)) {
+      const p = path.join(FACE_IMG_DIR, f)
+      try {
+        if (now - fs.statSync(p).mtimeMs > 3600000) fs.unlinkSync(p)
+      } catch {}
+    }
+  } catch {}
+}
+
+function faceImgPath(name) {
+  // 只接受 16 位 hex + .png：正则锚定后既排除路径穿越，也避免按字符过滤时把 png 的字母吃掉
+  const safe = String(name || '').trim()
+  if (!/^[0-9a-f]{16}\.png$/i.test(safe)) return null
+  const file = path.join(FACE_IMG_DIR, safe)
+  return fs.existsSync(file) ? file : null
+}
+
+function serveFaceImg(res, name) {
+  const file = faceImgPath(name)
+  if (!file) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('not found')
+    return
+  }
+  try {
+    const buf = fs.readFileSync(file)
+    res.writeHead(200, { 'content-type': 'image/png', 'content-length': buf.length, 'cache-control': 'no-store' })
+    res.end(buf)
+  } catch (e) {
+    res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+    res.end('read failed')
+  }
+}
+
+function faceLanUrl(pngBuffer) {
+  const port = faceImgPort()
+  if (!port) return ''
+  const ip = lanIPv4()
+  if (!ip) return ''
+  const name = saveFaceImage(pngBuffer)
+  if (!name) return ''
+  return 'http://' + ip + ':' + port + '/face-img/' + name
+}
+
+// 只读图服务：独立端口、只认一条路径
+function startFaceImgServer() {
+  const port = faceImgPort()
+  if (!port) return
+  try {
+    const srv = http.createServer((req, res) => {
+      const p = String((req.url || '').split('?')[0])
+      const m = p.match(/^\/face-img\/([^/]+)$/)
+      if (!m) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found')
+        return
+      }
+      serveFaceImg(res, m[1])
+    })
+    srv.on('error', (e) => log('face 局域网图服务未启动（端口 ' + port + '）：' + e.message))
+    srv.listen(port, '0.0.0.0', () => log('face 局域网图服务已就绪 http://' + (lanIPv4() || '0.0.0.0') + ':' + port + '/face-img/'))
+  } catch (e) {
+    log('face 局域网图服务异常：' + e.message)
+  }
 }
 
 function isoLocal(ms = Date.now()) {
@@ -797,6 +976,8 @@ function accountDeliverable(acc) {
     if (!c) return false
     const ca = String(c.account || '').trim()
     if (ca && ca !== a) return false
+    // 邮件渠道自带图片、不依赖图床，收件人留空时默认发给自己，所以永远算「可送达」
+    if (String(c.type || '').trim() === 'email') return true
     return Boolean(String(c.sendKey || c.token || c.webhook || c.url || '').trim())
   })
 }
@@ -806,7 +987,7 @@ function accountDeliverable(acc) {
 function channelId(c) {
   const id = String((c && c.id) || '').trim()
   if (id) return id
-  const secret = String((c && (c.sendKey || c.token || c.webhook || c.url)) || '')
+  const secret = String((c && (c.sendKey || c.token || c.webhook || c.url || c.to)) || '')
   const seed = String((c && c.type) || '') + '|' + String((c && c.account) || '') + '|' + secret
   return 'auto-' + crypto.createHash('sha1').update(seed).digest('hex').slice(0, 12)
 }
@@ -968,7 +1149,11 @@ async function dingtalkOne(ch, imageUrl, meta) {
     '- 发送时间：' + when,
   ]
   if (atLine) lines.push('- 提醒：' + atLine)
-  lines.push('', '![](' + imageUrl + ')')
+  // 优先用局域网直连图（同一 WiFi 下不经过任何 CDN）；外面用流量时点下面的图床链接
+  const showUrl = FACE_LAN_URL || imageUrl
+  lines.push('', '![](' + showUrl + ')')
+  if (FACE_LAN_URL && imageUrl) lines.push('', '<font color="gray">图打不开？走流量时点这里：' + imageUrl + '</font>')
+  else if (!showUrl) lines.push('', '（这次没有拿到可用的图片地址）')
   const payload = { msgtype: 'markdown', markdown: { title: FACE_TITLE(meta), text: lines.join('\n') } }
   if (hasFaceAt(at)) payload.at = faceAtPayload(at)
   const up = await fetch(url, {
@@ -1047,22 +1232,106 @@ async function sendViaFeishu(imageUrl, meta) {
   return { via: 'feishu' + (list.length > 1 ? '×' + list.length : ''), sent: r.sent }
 }
 
+// ⑥ 邮件（QQ 邮箱 SMTP）：二维码作为邮件内嵌图片一起走，
+// 不经过任何图床、也不经过群机器人——手机上只要邮箱能收信就能看图，
+// 这正是「WiFi 打不开境外图床」的解法。
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+}
+
+// 发件箱槽位：main = 主发件箱；fallback = 兜底发件箱（26 号配好后自动接管）
+// 为什么在"发信"这一层兜底：四个账号四条 email 通道共用同一个发件箱，
+// 发件箱认证一失效就是四条通道同时失效（单点）。这里让它在失败时换第二个箱子重发。
+const MAIL_SLOTS = ['main', 'fallback']
+
+async function mailSendWithFallback({ to, subject, html, pngBuffer, pngName }) {
+  const tried = []
+  let lastErr = null
+  for (const slot of MAIL_SLOTS) {
+    let cred
+    try {
+      cred = await readMailCred(here, slot)
+    } catch (e) {
+      tried.push(slot + ' 槽未配置')
+      continue
+    }
+    try {
+      const r = await smtpSend({ cred, to, subject, html, pngBuffer, pngName })
+      return { slot, via: r.via, host: r.host, from: cred.account, to: r.to, ms: r.ms, tried }
+    } catch (e) {
+      lastErr = e
+      tried.push(slot + ' 失败：' + String((e && e.message) || e).slice(0, 120))
+    }
+  }
+  const err = new Error('邮件发送失败（' + tried.join('；') + '）')
+  err.detail = String((lastErr && lastErr.message) || '')
+  throw err
+}
+
+async function emailOne(ch, imageUrl, meta, pngBuffer) {
+  if (!pngBuffer || !pngBuffer.length) throw new Error('邮件通道需要原始二维码图片')
+  const to = String((ch && ch.to) || '').trim()
+  const acc = String((meta && meta.account) || 'default')
+  const html = [
+    '<div style="font-family:-apple-system,Segoe UI,Microsoft YaHei,Arial,sans-serif;font-size:15px;line-height:1.8;color:#222">',
+    '<h3 style="margin:0 0 10px;font-size:17px">' + escapeHtml(FACE_TITLE(meta)) + '</h3>',
+    '<p style="margin:0 0 12px;color:#444">' + escapeHtml(FACE_TIP) + '</p>',
+    '<p style="margin:0 0 4px"><img src="cid:faceqr" alt="人脸验证二维码" style="width:240px;height:240px;border:1px solid #e5e5e5;border-radius:6px"></p>',
+    '<p style="margin:12px 0 0;color:#888;font-size:13px">发送时间：' + isoLocal() + '<br>账号：' + escapeHtml(acc) + '</p>',
+    '</div>',
+  ].join('')
+  const r = await mailSendWithFallback({
+    to,
+    subject: FACE_TITLE(meta),
+    html,
+    pngBuffer,
+    pngName: 'face-qr-' + acc.replace(/[^\w-]/g, '_') + '.png',
+  })
+  if (r.slot !== 'main') log('face 主发件箱失败，已改用' + r.slot + ' 槽发件（' + r.from + '）')
+  return 'email' + (r && r.via ? ':' + r.via : '') + (r.slot === 'main' ? '' : ':' + r.slot)
+}
+
+async function sendViaEmail(imageUrl, meta, pngBuffer) {
+  const list = channelsFor('email', meta)
+  if (!list.length) throw new Error('email 渠道未配置')
+  const r = await runChannels(list, emailOne, imageUrl, meta, pngBuffer)
+  if (!r.sent.some((s) => s.ok)) throw new Error('邮件全部失败：' + r.errors.join('；'))
+  return { via: 'email' + (list.length > 1 ? '×' + list.length : ''), sent: r.sent }
+}
+
 // sender 主入口：图床上传（imgbb → litterbox）
 //   → 群机器人（钉钉/企微/飞书）里所有匹配渠道全部发
 //   → 群机器人全失败才启用 Server酱 / pushplus 备用
 async function sendFaceQR(pngBuffer, meta = {}) {
   const started = Date.now()
+  FACE_LAN_URL = ''
   // 图床不再强制要求 imgbbKey：没 key 就走免注册的 litterbox。
+  // 2026-11-24：邮件渠道自带图片，图床挂了也照样能送，所以上传失败不再直接中止整条链路。
   let imageUrl = ''
   let host = ''
-  try {
-    const up = await uploadImage(pngBuffer)
-    imageUrl = up.url
-    host = up.host
-  } catch (e) {
-    pushFaceAlert('人脸二维码送达失败：图床上传失败 ' + e.message)
-    return { ok: false, via: 'imgbb', latencyMs: Date.now() - started, detail: '图床上传失败：' + e.message, sent: [] }
+  let uploadErr = ''
+  // 2026-11-24：只有「链接类」渠道（群机器人 / Server酱 / pushplus）才需要图床。
+  // 纯邮件渠道把图内嵌在正文里，图床对它毫无用处——而二维码是敏感物，不该在没有
+  // 任何渠道使用公网链接时还往图床传一份。
+  const URL_KINDS = ['dingtalk', 'wecom', 'feishu', 'sct', 'pushplus']
+  const needUrl = URL_KINDS.some((k) => channelsFor(k, meta).length > 0)
+  if (needUrl) {
+    try {
+      const up = await uploadImage(pngBuffer)
+      imageUrl = up.url
+      host = up.host
+    } catch (e) {
+      uploadErr = String((e && e.message) || e)
+      log('face 图床上传失败，改走自带图片的渠道：' + uploadErr)
+    }
   }
+  if (!imageUrl && !channelsFor('email', meta).length) {
+    pushFaceAlert('人脸二维码送达失败：图床上传失败 ' + uploadErr)
+    return { ok: false, via: 'imgbb', latencyMs: Date.now() - started, detail: '图床上传失败：' + uploadErr, sent: [] }
+  }
+  // 方案 B：把图落到本地，另给一个局域网直连地址。
+  // 手机和电脑在同一个 WiFi 下时，钉钉里优先显示这张「不经过公网」的图。
+  FACE_LAN_URL = needUrl ? faceLanUrl(pngBuffer) : ''
   const sent = []
   const errors = []
   const mark = (r) => {
@@ -1071,36 +1340,45 @@ async function sendFaceQR(pngBuffer, meta = {}) {
   const label = (s) => s.type + '@' + (s.account || '全部账号') + (s.name ? '(' + s.name + ')' : '')
 
   // 第一轮：群机器人，全部匹配渠道并行扇出
+  // 只跑「这个账号真的配了渠道」的那几个 sender：以前每个 sender 都会因为
+  // 「xxx 渠道未配置」抛一次错并打一条降级日志，日志里全是噪音。
   let primaryOk = false
-  for (const sender of [sendViaDingtalk, sendViaWecom, sendViaFeishu]) {
+  const firstRound = [['email', sendViaEmail], ['dingtalk', sendViaDingtalk], ['wecom', sendViaWecom], ['feishu', sendViaFeishu]]
+  for (const [kind, sender] of firstRound) {
+    if (!channelsFor(kind, meta).length) continue
+    // 没有图床链接时，链接类渠道发出去也只是一条空链接，直接跳过
+    if (!imageUrl && kind !== 'email') continue
     try {
       const r = await sender(imageUrl, meta, pngBuffer)
       mark(r)
       primaryOk = true
     } catch (e) {
-      errors.push(sender.name + ': ' + e.message)
-      log('face 送达降级（' + sender.name + '）：' + e.message)
+      errors.push(kind + ': ' + e.message)
+      log('face 送达降级（' + kind + '）：' + e.message)
     }
   }
-  // 第二轮：备用（Server酱 / pushplus）—— 只有群机器人一个都没送出去才用
-  if (!primaryOk) {
-    for (const sender of [sendViaSct, sendViaPushplus]) {
+  // 第二轮：备用（Server酱 / pushplus）—— 只有前面一个都没送出去才用；它们只认图床链接
+  if (!primaryOk && imageUrl) {
+    for (const [kind, sender] of [['sct', sendViaSct], ['pushplus', sendViaPushplus]]) {
+      if (!channelsFor(kind, meta).length) continue
       try {
         const r = await sender(imageUrl, meta, pngBuffer)
         mark(r)
         primaryOk = true
       } catch (e) {
-        errors.push(sender.name + ': ' + e.message)
-        log('face 送达降级（' + sender.name + '）：' + e.message)
+        errors.push(kind + ': ' + e.message)
+        log('face 送达降级（' + kind + '）：' + e.message)
       }
     }
   }
   const okCount = sent.filter((s) => s.ok).length
   if (okCount) {
     const tags = sent.filter((s) => s.ok).map(label).join(',')
-    log('face 送达成功 host=' + host + ' ' + imageUrl + ' ' + (Date.now() - started) + 'ms 渠道=' + tags)
-    return { ok: true, via: sent.filter((s) => s.ok).map((s) => s.type).join('+'), host, latencyMs: Date.now() - started, detail: imageUrl, sent }
+    log('face 送达成功 host=' + (host || '无图床-邮件内嵌') + ' ' + (imageUrl || '-') + ' ' + (Date.now() - started) + 'ms 渠道=' + tags)
+    noteDelivery(true, { account: meta.account, via: sent.filter((s) => s.ok).map((s) => s.type).join('+'), host, detail: imageUrl || 'email-inline' })
+    return { ok: true, via: sent.filter((s) => s.ok).map((s) => s.type).join('+'), host, latencyMs: Date.now() - started, detail: imageUrl || 'email-inline', sent }
   }
+  noteDelivery(false, { account: meta.account, error: errors.join('；') || '全部渠道失败' })
   pushFaceAlert('人脸二维码送达失败（全部渠道失败）：' + errors.join('；'))
   return { ok: false, via: 'none', host, latencyMs: Date.now() - started, detail: errors.join('；'), sent }
 }
@@ -1112,6 +1390,37 @@ async function sendFaceQR(pngBuffer, meta = {}) {
 // 测试消息不上传图床、不触发自动取码，所以不会浪费 litterbox 的文件配额。
 async function sendChannelTest(ch) {
   const type = String((ch && ch.type) || '').trim()
+  // 邮件渠道：用中继自己的 QQ 邮箱账号发一封纯文本测试信，验证 SMTP 是否通
+  // ch.slot 可指定只测某个发件箱槽位（main / fallback）；不填则主发件箱失败自动换兜底
+  if (type === 'email') {
+    const wantSlot = String((ch && ch.slot) || '').trim().toLowerCase()
+    const to = String((ch && ch.to) || '').trim()
+    const acc = String((ch && ch.account) || '') || '全部账号'
+    const htmlFor = (dest, from, note) => [
+      '<div style="font-family:-apple-system,Segoe UI,Microsoft YaHei,Arial,sans-serif;font-size:15px;line-height:1.9;color:#222">',
+      '<h3 style="margin:0 0 10px;font-size:17px">人脸二维码通道测试</h3>',
+      '<p style="margin:0">渠道类型：email（QQ 邮箱 SMTP）</p>',
+      '<p style="margin:0">绑定账号：' + escapeHtml(acc) + '</p>',
+      '<p style="margin:0">发件账号：' + escapeHtml(from) + '</p>',
+      '<p style="margin:0">收件人：' + escapeHtml(dest) + '</p>',
+      '<p style="margin:0">发送时间：' + isoLocal() + '</p>',
+      '<p style="margin:14px 0 0;color:#666">' + escapeHtml(note) + '</p>',
+      '</div>',
+    ].join('')
+    if (wantSlot === 'main' || wantSlot === 'fallback') {
+      const cred = await readMailCred(here, wantSlot)
+      const dest = to || cred.account
+      const html = htmlFor(dest, cred.account, '收到这封信，说明「' + wantSlot + '」这个发件箱可用。')
+      const r = await smtpSend({ cred, to: dest, subject: '人脸二维码通道测试（邮件/' + wantSlot + '）', html })
+      return 'email' + (r && r.via ? ':' + r.via : '') + (wantSlot === 'main' ? '' : ':' + wantSlot)
+    }
+    // 不指定槽位：走真实发送路径（主发件箱失败自动换兜底）
+    const probeCred = await readMailCred(here, 'main').catch(() => null)
+    const dest = to || (probeCred && probeCred.account) || ''
+    const html = htmlFor(dest, (probeCred && probeCred.account) || '(主发件箱未配置)', '收到这封信，说明中继的 SMTP 通道可用；真正取到人脸二维码时会再发一封带图的邮件。')
+    const r = await mailSendWithFallback({ to, subject: '人脸二维码通道测试（邮件）', html })
+    return 'email' + (r && r.via ? ':' + r.via : '') + (r.slot === 'main' ? '' : ':' + r.slot)
+  }
   const secret = String((ch && (ch.webhook || ch.url || ch.sendKey || ch.token)) || '').trim()
   if (!secret) throw new Error('这个渠道没有填写 webhook / 密钥')
   const acc = String((ch && ch.account) || '') || '全部账号'
@@ -1956,13 +2265,16 @@ render();
         const type = String((b && b.type) || '').trim()
         const id = String((b && b.id) || '').trim()
         const webhook = String((b && (b.webhook || b.url || b.sendKey || b.token)) || '').trim()
+        const to = String((b && b.to) || '').trim()
         const account = String((b && b.account) || '').trim()
         const list = Array.isArray(cfg.faceNotify?.channels) ? cfg.faceNotify.channels : []
         // 优先按 id 找配置里那一条（channelId 对没有 id 的老配置用 类型|账号|密钥 派生）
         let ch = id ? list.find((o) => channelId(o) === id) : null
-        if (!ch && webhook) ch = { type: type, account: account, webhook: webhook }
+        if (!ch && (webhook || type === 'email')) ch = { type: type, account: account, webhook: webhook, to: to }
         if (!ch) return json(res, 200, { ok: false, error: '没有找到这个渠道（可能还没保存）' }, req)
         if (webhook) ch = { ...ch, webhook: webhook }
+        // 邮件渠道的「收件人」以页面当前值为准（可能是刚改还没保存）
+        if (type === 'email' && Object.prototype.hasOwnProperty.call(b, 'to')) ch = { ...ch, to: to }
         // 页面上的 @ 配置可能还没保存，测试时以页面当前值为准
         for (const k of ['atMobiles', 'atUserIds', 'atAll']) {
           if (Object.prototype.hasOwnProperty.call(b, k)) ch = { ...ch, [k]: b[k] }
@@ -2032,7 +2344,7 @@ render();
           if (!Number.isFinite(n)) return json(res, 400, { ok: false, error: 'repushHardCap 必须是数字' }, req)
           fn.repushHardCap = Math.max(1, Math.min(200, Math.round(n)))
         }
-        const KEY_FIELD = { sct: 'sendKey', pushplus: 'token', dingtalk: 'webhook', wecom: 'webhook', feishu: 'webhook' }
+        const KEY_FIELD = { sct: 'sendKey', pushplus: 'token', dingtalk: 'webhook', wecom: 'webhook', feishu: 'webhook', email: 'to' }
         if (Array.isArray(b.channels)) {
           const oldList = Array.isArray(fn.channels) ? fn.channels : []
           const kept = []
@@ -2054,7 +2366,7 @@ render();
             const name = String(c.name || '').trim()
             const id = String(c.id || '').trim()
             const masked = String(c.masked || '').trim()
-            const incoming = String(c.webhook || c.url || c.sendKey || c.token || '').trim()
+            const incoming = String(c.webhook || c.url || c.sendKey || c.token || c.to || '').trim()
             // 认领旧渠道（决定沿用哪条旧密钥）：
             //   ① id 相同 → 同一条渠道；
             //   ② id 不同但打码串相同 → 同一条渠道改了账号名（老配置没有 id 时也走这条）；
@@ -2065,15 +2377,16 @@ render();
             if (id) old = takeOld((o) => channelId(o) === id)
             if (!old && masked) old = takeOld((o) => {
               if (String(o.type || '').trim() !== type) return false
-              const s = String(o.sendKey || o.token || o.webhook || o.url || '').trim()
+              const s = String(o.sendKey || o.token || o.webhook || o.url || o.to || '').trim()
               return s ? maskSecret(s) === masked : false
             })
-            const oldSecret = old ? String(old.sendKey || old.token || old.webhook || old.url || '').trim() : ''
+            const oldSecret = old ? String(old.sendKey || old.token || old.webhook || old.url || old.to || '').trim() : ''
             // masked 值是回显的打码串：原样回传表示「不改」，必须沿用旧密钥，
             // 否则用户只是改个账号名就会把 webhook 地址覆盖成 ••••••。
             const isMasked = !incoming || incoming.includes('••••••')
             const secret = isMasked ? oldSecret : incoming
-            if (!secret) continue  // 没填密钥的空渠道直接丢掉，别留在配置里误导人
+            // 没填密钥的空渠道直接丢掉，别留在配置里误导人；邮件渠道例外——收件人留空 = 发给自己
+            if (!secret && type !== 'email') continue
             // 绑定账号留空 = 「所有账号」：很多人只有一个推送群，不该因为页面当前是哪个账号而丢掉另一个账号的码。
             const item = { type: type, id: id || ('ch' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)), account: account }
             if (name) item.name = name
@@ -2105,6 +2418,11 @@ render();
     return
   }
 
+  if (url.pathname.startsWith('/face-img/')) {
+    serveFaceImg(res, url.pathname.slice('/face-img/'.length))
+    return
+  }
+
   if (url.pathname === '/api/face/status') {
     // 探一下各账号 CDP 上有没有超星页面、弹窗在不在，供 face.html 3 秒轮询
     let detect = { found: false, noTarget: true, tried: [] }
@@ -2132,6 +2450,16 @@ render();
         tried: detect.tried || [],
       },
       last: FACE_STATE.last,
+    delivery: {
+      lastOk: FACE_DELIVERY.lastOk,
+      lastFail: FACE_DELIVERY.lastFail,
+      okCount: FACE_DELIVERY.okCount,
+      failCount: FACE_DELIVERY.failCount,
+    },
+      // 两个发件箱（主 / 兜底）的配置状态：兜底没配好时不会报错，只是不会被用到
+      mail: mailSlotsSnapshot(),
+      // 局域网直连图（方案 B）：手机和电脑在同一个 WiFi 时按这个前缀取图，不经过任何图床
+      imgBase: faceImgPort() ? 'http://' + (lanIPv4() || '127.0.0.1') + ':' + faceImgPort() + '/face-img/' : '',
       notify: faceNotifyState(),
       auto: {
         enabled: !(cfg.faceNotify && cfg.faceNotify.auto === false),
@@ -3152,6 +3480,7 @@ server.on('error', (e) => {
   process.exit(1)
 })
 
+startFaceImgServer()
 server.listen(cfg.port, cfg.host, () => {
   log(`ocsp-relay listening on http://${cfg.host}:${cfg.port}  key=${cfg.apiKey ? 'set' : 'MISSING'}  upstream=${cfg.upstream}`)
   const vc0 = getVisionCapability()

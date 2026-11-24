@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name       				OCS 网课助手
-// @version    				5.5.2
+// @version    				5.6.1
 // @description				OCS(online-course-script) 网课助手，官网 https://docs.ocsjs.com ，专注于帮助大学生从网课中释放出来 让自己的时间把握在自己的手中，拥有人性化的操作页面，流畅的步骤提示，支持  【超星学习通】 【知到智慧树】 【职教云】 【智慧职教】 【中国大学MOOC】 【雨课堂】 等网课的学习，作业。具体的功能请查看脚本悬浮窗中的教程页面。
 // @author     				enncy
 // @license    				MIT
@@ -476,10 +476,13 @@ var __publicField = (obj, key, value) => {
     exclude.push(...["①②③④⑤⑥⑦⑧⑨"]);
     return str.trim().toLocaleLowerCase().replace(RegExp(`[^\\u2E80-\\u9FFFA-Za-z0-9${exclude.join("")}]*`, "g"), "");
   }
+  function symbolFallback(str) {
+    return str.trim().toLocaleLowerCase().replace(/\s/g, "").replace(/[ａ-ｚＡ-Ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248));
+  }
   function normalizeString(str) {
     return clearString(
       str.replace(/[，。！？；：""''、（）【】《》\s]/g, "").replace(/[,.\-!?;:'"()[\]<>]/g, "").replace(/[ａ-ｚＡ-Ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/％/g, "%")
-    );
+    ) || symbolFallback(str);
   }
   function answerNormalizedMatch(answers, options) {
     const _answers = answers.map(removeRedundant).map(normalizeString);
@@ -500,8 +503,8 @@ var __publicField = (obj, key, value) => {
     }).filter(({ level }) => level > 0).sort((a, b) => b.level - a.level).map(({ original }) => original) : [];
   }
   function answerSimilar(answers, options) {
-    const _answers = answers.map(removeRedundant).map((a) => clearString(a));
-    const _options = options.map(removeRedundant).map((o) => clearString(o));
+    const _answers = answers.map(removeRedundant).map((a) => clearString(a) || symbolFallback(a));
+    const _options = options.map(removeRedundant).map((o) => clearString(o) || symbolFallback(o));
     const similar = _answers.length !== 0 ? _options.map((option) => {
       if (option.trim() === "") {
         return { rating: 0, target: "" };
@@ -530,8 +533,8 @@ var __publicField = (obj, key, value) => {
   }
   function answerSimilarWithGap(answers, options) {
     var _a, _b;
-    const _answers = answers.map(removeRedundant).map((a) => clearString(a));
-    const _options = options.map(removeRedundant).map((o) => clearString(o));
+    const _answers = answers.map(removeRedundant).map((a) => clearString(a) || symbolFallback(a));
+    const _options = options.map(removeRedundant).map((o) => clearString(o) || symbolFallback(o));
     if (_answers.length === 0) {
       return _options.map(() => ({ rating: 0, target: "", gap: 0 }));
     }
@@ -576,7 +579,7 @@ var __publicField = (obj, key, value) => {
     return s.replace(/\\sqrt\s*\[([^\]]*)\]\s*\{([^{}]*)\}/g, "√[$1]($2)").replace(/\\sqrt\s*\{([^{}]*)\}/g, "√($1)").replace(/\\times|\\cdot/g, "*").replace(/\\div/g, "/").replace(/\\(left|right|displaystyle|limits)\b ?/g, "").replace(/\\[,;!\s]/g, "").replace(/\\(?:mathrm|mathbf|mathit|mathbb|mathcal|boldsymbol|text|operatorname)\s*\{([^{}]*)\}/g, "$1").replace(/\\([A-Za-z]+)/g, "$1").replace(/[{}]/g, "");
   }
   function removeRedundant(str) {
-    return linearizeLatex((str == null ? void 0 : str.trim()) || "").replace(/^[A-Z]{1}[^A-Za-z0-9⺀-鿿]+([A-Za-z0-9⺀-鿿]+)/, "$1").replace(/^[A-Z]{1}([⺀-鿿][A-Za-z0-9⺀-鿿]*)/, "$1") || "";
+    return linearizeLatex((str == null ? void 0 : str.trim()) || "").replace(/^[A-Z]{1}[^A-Za-z0-9⺀-鿿]+([A-Za-z0-9⺀-鿿]+)/, "$1").replace(/^[A-Z]{1}[.、)）:：\s]+(?=[^A-Za-z0-9⺀-鿿])/, "").replace(/^[A-Z]{1}([⺀-鿿][A-Za-z0-9⺀-鿿]*)/, "$1") || "";
   }
   function request(url, opts) {
     return new Promise((resolve, reject) => {
@@ -1105,7 +1108,7 @@ var __publicField = (obj, key, value) => {
         return Reflect.get(MemoryStoreProvider._source.tab, key);
       });
     }
-    setTab(key, value) {
+    setTab(key, value, _opts) {
       var _a;
       return __awaiter$3(this, void 0, void 0, function* () {
         Reflect.set(MemoryStoreProvider._source.tab, key, value);
@@ -1148,6 +1151,7 @@ var __publicField = (obj, key, value) => {
     constructor() {
       this.tabPendingWrites = /* @__PURE__ */ new Map();
       this.tabFlushTimer = void 0;
+      this.tabChangeToken = Date.now();
       if (self === top && typeof globalThis.GM_listValues !== "undefined") {
         for (const val of GM_listValues()) {
           if (val.startsWith("_tab_change_")) {
@@ -1156,6 +1160,10 @@ var __publicField = (obj, key, value) => {
         }
       }
       window.addEventListener("beforeunload", () => this.flushTabWrites());
+    }
+    nextTabChangeToken() {
+      this.tabChangeToken = Math.max(this.tabChangeToken + 1, Date.now());
+      return this.tabChangeToken;
     }
     flushTabWrites() {
       this.tabFlushTimer = void 0;
@@ -1167,9 +1175,13 @@ var __publicField = (obj, key, value) => {
       GM_getTab((tab = {}) => {
         for (const [key, pending] of entries2) {
           Reflect.set(tab, key, pending.value);
-          this.set(this.getTabChangeHandleKey(Reflect.get(tab, const_1$1.$const.TAB_UID), key), pending.value);
         }
         GM_saveTab(tab);
+        for (const [key, pending] of entries2) {
+          if (pending.notify) {
+            this.set(this.getTabChangeHandleKey(Reflect.get(tab, const_1$1.$const.TAB_UID), key), this.nextTabChangeToken());
+          }
+        }
         for (const [, pending] of entries2) {
           pending.resolves.forEach((resolve) => resolve());
         }
@@ -1200,14 +1212,16 @@ var __publicField = (obj, key, value) => {
         GM_getTab((tab = {}) => resolve(Reflect.get(tab, key)));
       });
     }
-    setTab(key, value) {
+    setTab(key, value, opts) {
       return new Promise((resolve, reject) => {
+        const notify = (opts === null || opts === void 0 ? void 0 : opts.notify) !== false;
         const pending = this.tabPendingWrites.get(key);
         if (pending) {
           pending.value = value;
+          pending.notify = pending.notify || notify;
           pending.resolves.push(resolve);
         } else {
-          this.tabPendingWrites.set(key, { value, resolves: [resolve] });
+          this.tabPendingWrites.set(key, { value, notify, resolves: [resolve] });
         }
         if (this.tabFlushTimer === void 0) {
           this.tabFlushTimer = setTimeout(() => this.flushTabWrites(), 0);
@@ -1227,8 +1241,8 @@ var __publicField = (obj, key, value) => {
     addTabChangeListener(key, listener) {
       return __awaiter$3(this, void 0, void 0, function* () {
         const uid = yield this.getTab(const_1$1.$const.TAB_UID);
-        return GM_addValueChangeListener(this.getTabChangeHandleKey(uid, key), (_, pre, curr) => {
-          listener(curr, pre);
+        return GM_addValueChangeListener(this.getTabChangeHandleKey(uid, key), () => {
+          this.getTab(key).then((curr) => listener(curr, void 0));
         });
       });
     }
@@ -1398,7 +1412,7 @@ var __publicField = (obj, key, value) => {
           delete: (key) => store2.delete(key),
           list: () => store2.list(),
           getTab: (key) => store2.getTab(key),
-          setTab: (key, value) => store2.setTab(key, value),
+          setTab: (key, value, opts) => store2.setTab(key, value, opts),
           addChangeListener: (key, listener) => store2.addChangeListener(key, listener),
           removeChangeListener: (listener) => store2.removeChangeListener(listener),
           addTabChangeListener: (key, listener) => store2.addTabChangeListener(key, listener),
@@ -3911,6 +3925,10 @@ var __publicField = (obj, key, value) => {
   }
   RemotePlaywright.authToken = "";
   RemotePlaywright.currentPage = void 0;
+  function getPageZoomScale() {
+    const zoom = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("zoom") || "1");
+    return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  }
   function scrollToElement(el) {
     el.scrollIntoView({ behavior: "smooth", block: "center" });
     return $.sleep(200);
@@ -3918,20 +3936,45 @@ var __publicField = (obj, key, value) => {
   function showMousePointer(el) {
     setTimeout(() => {
       const rect = el.getBoundingClientRect();
-      const div = document.createElement("div");
-      div.textContent = "";
-      div.style.position = "fixed";
-      div.style.zIndex = "99999";
-      div.style.width = "20px";
-      div.style.height = "20px";
-      div.style.border = "2px solid red";
-      div.style.borderRadius = "50%";
-      div.style.left = rect.left + rect.width / 2 - 11 + "px";
-      div.style.top = rect.top + rect.height / 2 - 11 + "px";
-      document.body.append(div);
+      const zoomScale = getPageZoomScale();
+      const x = (rect.left + rect.width / 2) / zoomScale;
+      const y = (rect.top + rect.height / 2) / zoomScale;
+      const dot = document.createElement("div");
+      dot.style.cssText = [
+        "position:fixed",
+        "z-index:99999",
+        "pointer-events:none",
+        "width:12px",
+        "height:12px",
+        "background:rgba(255,0,0,0.7)",
+        "border-radius:50%",
+        `left:${x - 6}px`,
+        `top:${y - 6}px`
+      ].join(";");
+      const ripple = document.createElement("div");
+      ripple.style.cssText = [
+        "position:fixed",
+        "z-index:99998",
+        "pointer-events:none",
+        "width:24px",
+        "height:24px",
+        "border:2px solid rgba(255,0,0,0.8)",
+        "border-radius:50%",
+        `left:${x - 13}px`,
+        `top:${y - 13}px`
+      ].join(";");
+      ripple.animate(
+        [
+          { transform: "scale(0.5)", opacity: 1 },
+          { transform: "scale(2.5)", opacity: 0 }
+        ],
+        { duration: 600, easing: "ease-out" }
+      );
+      document.body.append(dot, ripple);
       setTimeout(() => {
-        div.remove();
-      }, 500);
+        dot.remove();
+        ripple.remove();
+      }, 700);
     }, 100);
   }
   function waitForMouseIdle(timeout = 200) {
@@ -4077,6 +4120,36 @@ var __publicField = (obj, key, value) => {
     }
     return [answer];
   }
+  function splitAnswerBySpaceSafely(answer, maxLengthRatio = 3) {
+    const parts = answer.trim().split(/\s+/).filter((p) => p.length > 0);
+    if (parts.length < 2 || parts.length > 10) {
+      return void 0;
+    }
+    let chineseCount = 0;
+    for (const part of parts) {
+      const hasChinese = /[一-龥]/.test(part);
+      const hasEnglish = /[a-zA-Z]/.test(part);
+      if (hasChinese && hasEnglish) {
+        return void 0;
+      }
+      if (hasChinese) {
+        chineseCount++;
+      }
+    }
+    if (chineseCount !== 0 && chineseCount !== parts.length) {
+      return void 0;
+    }
+    let min = Infinity;
+    let max = 0;
+    for (const part of parts) {
+      min = Math.min(min, part.length);
+      max = Math.max(max, part.length);
+    }
+    if (max > min * maxLengthRatio) {
+      return void 0;
+    }
+    return parts;
+  }
   function resolveSingle(answers, options, separators) {
     const allAnswer = answers.map((a) => splitAnswer(a, separators)).flat();
     const optionStrings = options.map(removeRedundant);
@@ -4133,83 +4206,104 @@ var __publicField = (obj, key, value) => {
   }
   function resolveMultiple(resultAnswers, options, separators) {
     const optionStrings = options.map(removeRedundant);
-    const groups = [];
-    for (let i = 0; i < resultAnswers.length; i++) {
-      const answers = splitAnswer(resultAnswers[i].trim(), separators);
-      const normalizedGroup = {
-        options: [],
-        answers: [],
-        ratings: [],
-        similarSum: 0,
-        similarCount: 0
-      };
-      const normalizedOptions = answerNormalizedMatch(answers, optionStrings);
-      for (const opt of normalizedOptions) {
-        const idx = optionStrings.indexOf(opt);
-        if (idx !== -1) {
-          const matchedAns = answers.find((a) => {
-            const na2 = normalizeString(removeRedundant(a));
-            const no2 = normalizeString(removeRedundant(opt));
-            return na2 === no2 || na2.includes(no2);
-          });
-          if (!matchedAns)
-            continue;
-          normalizedGroup.options.push(options[idx]);
-          normalizedGroup.answers.push(matchedAns);
-          const na = normalizeString(removeRedundant(matchedAns));
-          const no = normalizeString(removeRedundant(opt));
-          const rating = na === no ? 1 : 0.8;
-          normalizedGroup.ratings.push(rating);
-          normalizedGroup.similarSum += rating;
-          normalizedGroup.similarCount += 1;
+    const buildSortedGroups = (splitter) => {
+      const groups = [];
+      for (let i = 0; i < resultAnswers.length; i++) {
+        const answers = splitter(resultAnswers[i].trim());
+        const normalizedGroup = {
+          options: [],
+          answers: [],
+          ratings: [],
+          similarSum: 0,
+          similarCount: 0
+        };
+        const normalizedOptions = answerNormalizedMatch(answers, optionStrings);
+        for (const opt of normalizedOptions) {
+          const idx = optionStrings.indexOf(opt);
+          if (idx !== -1) {
+            const matchedAns = answers.find((a) => {
+              const na2 = normalizeString(removeRedundant(a));
+              const no2 = normalizeString(removeRedundant(opt));
+              return na2 === no2 || na2.includes(no2);
+            });
+            if (!matchedAns)
+              continue;
+            normalizedGroup.options.push(options[idx]);
+            normalizedGroup.answers.push(matchedAns);
+            const na = normalizeString(removeRedundant(matchedAns));
+            const no = normalizeString(removeRedundant(opt));
+            const rating = na === no ? 1 : 0.8;
+            normalizedGroup.ratings.push(rating);
+            normalizedGroup.similarSum += rating;
+            normalizedGroup.similarCount += 1;
+          }
         }
-      }
-      if (normalizedGroup.options.length > 1) {
-        const signStrict = disambiguateBySign(answers, normalizedGroup.options);
-        if (signStrict.length) {
-          const keepIndices = signStrict.map((opt) => normalizedGroup.options.indexOf(opt));
-          normalizedGroup.options = signStrict;
-          normalizedGroup.answers = keepIndices.map((idx) => normalizedGroup.answers[idx]);
-          normalizedGroup.ratings = keepIndices.map((idx) => normalizedGroup.ratings[idx]);
+        if (normalizedGroup.options.length > 1) {
+          const signStrict = disambiguateBySign(answers, normalizedGroup.options);
+          if (signStrict.length) {
+            const keepIndices = signStrict.map((opt) => normalizedGroup.options.indexOf(opt));
+            normalizedGroup.options = signStrict;
+            normalizedGroup.answers = keepIndices.map((idx) => normalizedGroup.answers[idx]);
+            normalizedGroup.ratings = keepIndices.map((idx) => normalizedGroup.ratings[idx]);
+          }
         }
-      }
-      const normalizedDisambiguated = disambiguateSimilarOptions(normalizedGroup.options, normalizedGroup.ratings);
-      const normalizedKeptIndices = normalizedDisambiguated.map((opt) => normalizedGroup.options.indexOf(opt));
-      normalizedGroup.options = normalizedDisambiguated;
-      normalizedGroup.answers = normalizedKeptIndices.map((idx) => normalizedGroup.answers[idx]);
-      normalizedGroup.ratings = normalizedKeptIndices.map((idx) => normalizedGroup.ratings[idx]);
-      normalizedGroup.similarCount = normalizedGroup.options.length;
-      normalizedGroup.similarSum = normalizedGroup.ratings.reduce((a, b) => a + b, 0);
-      const ratingGroup = { options: [], answers: [], ratings: [], similarSum: 0, similarCount: 0 };
-      const ratings = answerSimilarWithGap(answers, optionStrings);
-      for (let j = 0; j < ratings.length; j++) {
-        if (ratings[j].rating > 0.6) {
-          ratingGroup.options.push(options[j]);
-          ratingGroup.answers.push(ratings[j].target);
-          ratingGroup.ratings.push(ratings[j].rating);
-          ratingGroup.similarSum += ratings[j].rating;
-          ratingGroup.similarCount += 1;
+        const normalizedDisambiguated = disambiguateSimilarOptions(normalizedGroup.options, normalizedGroup.ratings);
+        const normalizedKeptIndices = normalizedDisambiguated.map((opt) => normalizedGroup.options.indexOf(opt));
+        normalizedGroup.options = normalizedDisambiguated;
+        normalizedGroup.answers = normalizedKeptIndices.map((idx) => normalizedGroup.answers[idx]);
+        normalizedGroup.ratings = normalizedKeptIndices.map((idx) => normalizedGroup.ratings[idx]);
+        normalizedGroup.similarCount = normalizedGroup.options.length;
+        normalizedGroup.similarSum = normalizedGroup.ratings.reduce((a, b) => a + b, 0);
+        const ratingGroup = {
+          options: [],
+          answers: [],
+          ratings: [],
+          similarSum: 0,
+          similarCount: 0
+        };
+        const ratings = answerSimilarWithGap(answers, optionStrings);
+        for (let j = 0; j < ratings.length; j++) {
+          if (ratings[j].rating > 0.6) {
+            ratingGroup.options.push(options[j]);
+            ratingGroup.answers.push(ratings[j].target);
+            ratingGroup.ratings.push(ratings[j].rating);
+            ratingGroup.similarSum += ratings[j].rating;
+            ratingGroup.similarCount += 1;
+          }
         }
+        const disambiguated = disambiguateSimilarOptions(ratingGroup.options, ratingGroup.ratings);
+        const keptIndices = disambiguated.map((opt) => ratingGroup.options.indexOf(opt));
+        ratingGroup.options = disambiguated;
+        ratingGroup.answers = keptIndices.map((idx) => ratingGroup.answers[idx]);
+        ratingGroup.ratings = keptIndices.map((idx) => ratingGroup.ratings[idx]);
+        ratingGroup.similarCount = ratingGroup.options.length;
+        ratingGroup.similarSum = ratingGroup.ratings.reduce((a, b) => a + b, 0);
+        const best = [normalizedGroup, ratingGroup].sort(
+          (a, b) => b.similarCount * 100 + b.similarSum - a.similarCount * 100 - a.similarSum
+        )[0];
+        groups[i] = best;
       }
-      const disambiguated = disambiguateSimilarOptions(ratingGroup.options, ratingGroup.ratings);
-      const keptIndices = disambiguated.map((opt) => ratingGroup.options.indexOf(opt));
-      ratingGroup.options = disambiguated;
-      ratingGroup.answers = keptIndices.map((idx) => ratingGroup.answers[idx]);
-      ratingGroup.ratings = keptIndices.map((idx) => ratingGroup.ratings[idx]);
-      ratingGroup.similarCount = ratingGroup.options.length;
-      ratingGroup.similarSum = ratingGroup.ratings.reduce((a, b) => a + b, 0);
-      const best = [normalizedGroup, ratingGroup].sort(
-        (a, b) => b.similarCount * 100 + b.similarSum - a.similarCount * 100 - a.similarSum
-      )[0];
-      groups[i] = best;
+      const sorted = groups.filter((g) => g.similarCount !== 0).sort((a, b) => {
+        const bsc = b.similarCount * 100;
+        const asc = a.similarCount * 100;
+        return bsc + b.similarSum - asc - a.similarSum;
+      });
+      return { sorted, groups };
+    };
+    const normal = buildSortedGroups((answer) => splitAnswer(answer, separators));
+    if (normal.sorted[0]) {
+      return { finish: true, options: normal.sorted[0].options, groups: normal.sorted };
     }
-    const sorted = groups.filter((g) => g.similarCount !== 0).sort((a, b) => {
-      const bsc = b.similarCount * 100;
-      const asc = a.similarCount * 100;
-      return bsc + b.similarSum - asc - a.similarSum;
+    const fallback = buildSortedGroups((answer) => {
+      var _a;
+      const normalSplit = splitAnswer(answer, separators);
+      if (normalSplit.length > 1) {
+        return normalSplit;
+      }
+      return (_a = splitAnswerBySpaceSafely(answer)) != null ? _a : normalSplit;
     });
-    if (sorted[0]) {
-      return { finish: true, options: sorted[0].options, groups: sorted };
+    if (fallback.sorted[0]) {
+      return { finish: true, options: fallback.sorted[0].options, groups: fallback.sorted };
     }
     const plainOptions = [];
     for (const answer of resultAnswers) {
@@ -4317,21 +4411,31 @@ var __publicField = (obj, key, value) => {
           return { finish: true, answers: [ans.join(" ")] };
         }
       }
-      // 鱼鱼补丁：只有 1 段但空数 > 1（多半是空格分隔的整句）→ 先填第 1 空
-      if (ans.length === 1 && blankCount > 1) {
-        const padded0 = [ans[0]];
-        while (padded0.length < blankCount) padded0.push("");
-        return { finish: true, answers: padded0 };
-      }
-      // 鱼鱼补丁：段数多/少于空数时也尽量填，而不是整题放弃
-      if (ans.length > 1 && blankCount > 1 && ans.length !== blankCount) {
-        if (ans.length > blankCount) {
-          return { finish: true, answers: ans.slice(0, blankCount) };
+    }
+    if (blankCount > 1) {
+      for (const answers of answerGroups) {
+        const ans = answers.filter((a) => a);
+        if (ans.length === 1) {
+          const spaceSplit = splitAnswerBySpaceSafely(ans[0]);
+          if (spaceSplit && spaceSplit.length === blankCount) {
+            return { finish: true, answers: spaceSplit };
+          }
         }
-        const padded = ans.slice();
-        while (padded.length < blankCount) padded.push("");
-        return { finish: true, answers: padded };
       }
+    }
+    // 鱼鱼补丁：以上（含官方空格安全拆分）都匹配不上时，尽力填而不是整题放弃。
+    // 空位用空串占位——上层 handler 会跳过空串，不会清空已填内容，但该题计为已完成。
+    for (const answers of answerGroups) {
+      let ans = answers.filter((a) => a);
+      if (ans.length === 0) continue;
+      if (ans.length === 1) {
+        ans = splitAnswer(ans[0], separators);
+        if (ans.length === 0) continue;
+      }
+      if (blankCount === 1) return { finish: true, answers: [ans.join(" ")] };
+      const filled = ans.slice(0, blankCount);
+      while (filled.length < blankCount) filled.push("");
+      return { finish: true, answers: filled };
     }
     return { finish: false };
   }
@@ -5023,7 +5127,7 @@ var __publicField = (obj, key, value) => {
     "'": "&#39;"
   };
   const getEscapeReplacement = (ch) => escapeReplacements[ch];
-  function escape(html2, encode) {
+  function escape$1(html2, encode) {
     if (encode) {
       if (escapeTest.test(html2)) {
         return html2.replace(escapeReplace, getEscapeReplacement);
@@ -5036,7 +5140,7 @@ var __publicField = (obj, key, value) => {
     return html2;
   }
   const unescapeTest = /&(#(?:\d+)|(?:#x[0-9A-Fa-f]+)|(?:\w+));?/ig;
-  function unescape(html2) {
+  function unescape$1(html2) {
     return html2.replace(unescapeTest, (_, n) => {
       n = n.toLowerCase();
       if (n === "colon")
@@ -5070,7 +5174,7 @@ var __publicField = (obj, key, value) => {
     if (sanitize) {
       let prot;
       try {
-        prot = decodeURIComponent(unescape(href)).replace(nonWordAndColonTest, "").toLowerCase();
+        prot = decodeURIComponent(unescape$1(href)).replace(nonWordAndColonTest, "").toLowerCase();
       } catch (e) {
         return null;
       }
@@ -5206,7 +5310,7 @@ var __publicField = (obj, key, value) => {
   }
   function outputLink(cap, link, raw, lexer) {
     const href = link.href;
-    const title = link.title ? escape(link.title) : null;
+    const title = link.title ? escape$1(link.title) : null;
     const text2 = cap[1].replace(/\\([\[\]])/g, "$1");
     if (cap[0].charAt(0) !== "!") {
       lexer.state.inLink = true;
@@ -5226,7 +5330,7 @@ var __publicField = (obj, key, value) => {
       raw,
       href,
       title,
-      text: escape(text2)
+      text: escape$1(text2)
     };
   }
   function indentCodeCompensation(raw, text2) {
@@ -5483,7 +5587,7 @@ var __publicField = (obj, key, value) => {
           text: cap[0]
         };
         if (this.options.sanitize) {
-          const text2 = this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]);
+          const text2 = this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape$1(cap[0]);
           token.type = "paragraph";
           token.text = text2;
           token.tokens = this.lexer.inline(text2);
@@ -5594,7 +5698,7 @@ var __publicField = (obj, key, value) => {
         return {
           type: "escape",
           raw: cap[0],
-          text: escape(cap[1])
+          text: escape$1(cap[1])
         };
       }
     }
@@ -5616,7 +5720,7 @@ var __publicField = (obj, key, value) => {
           raw: cap[0],
           inLink: this.lexer.state.inLink,
           inRawBlock: this.lexer.state.inRawBlock,
-          text: this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]) : cap[0]
+          text: this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape$1(cap[0]) : cap[0]
         };
       }
     }
@@ -5743,7 +5847,7 @@ var __publicField = (obj, key, value) => {
         if (hasNonSpaceChars && hasSpaceCharsOnBothEnds) {
           text2 = text2.substring(1, text2.length - 1);
         }
-        text2 = escape(text2, true);
+        text2 = escape$1(text2, true);
         return {
           type: "codespan",
           raw: cap[0],
@@ -5776,10 +5880,10 @@ var __publicField = (obj, key, value) => {
       if (cap) {
         let text2, href;
         if (cap[2] === "@") {
-          text2 = escape(this.options.mangle ? mangle2(cap[1]) : cap[1]);
+          text2 = escape$1(this.options.mangle ? mangle2(cap[1]) : cap[1]);
           href = "mailto:" + text2;
         } else {
-          text2 = escape(cap[1]);
+          text2 = escape$1(cap[1]);
           href = text2;
         }
         return {
@@ -5802,7 +5906,7 @@ var __publicField = (obj, key, value) => {
       if (cap = this.rules.inline.url.exec(src2)) {
         let text2, href;
         if (cap[2] === "@") {
-          text2 = escape(this.options.mangle ? mangle2(cap[0]) : cap[0]);
+          text2 = escape$1(this.options.mangle ? mangle2(cap[0]) : cap[0]);
           href = "mailto:" + text2;
         } else {
           let prevCapZero;
@@ -5810,7 +5914,7 @@ var __publicField = (obj, key, value) => {
             prevCapZero = cap[0];
             cap[0] = this.rules.inline._backpedal.exec(cap[0])[0];
           } while (prevCapZero !== cap[0]);
-          text2 = escape(cap[0]);
+          text2 = escape$1(cap[0]);
           if (cap[1] === "www.") {
             href = "http://" + cap[0];
           } else {
@@ -5837,9 +5941,9 @@ var __publicField = (obj, key, value) => {
       if (cap) {
         let text2;
         if (this.lexer.state.inRawBlock) {
-          text2 = this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape(cap[0]) : cap[0];
+          text2 = this.options.sanitize ? this.options.sanitizer ? this.options.sanitizer(cap[0]) : escape$1(cap[0]) : cap[0];
         } else {
-          text2 = escape(this.options.smartypants ? smartypants2(cap[0]) : cap[0]);
+          text2 = escape$1(this.options.smartypants ? smartypants2(cap[0]) : cap[0]);
         }
         return {
           type: "text",
@@ -6349,9 +6453,9 @@ var __publicField = (obj, key, value) => {
       }
       code = code.replace(/\n$/, "") + "\n";
       if (!lang) {
-        return "<pre><code>" + (escaped ? code : escape(code, true)) + "</code></pre>\n";
+        return "<pre><code>" + (escaped ? code : escape$1(code, true)) + "</code></pre>\n";
       }
-      return '<pre><code class="' + this.options.langPrefix + escape(lang) + '">' + (escaped ? code : escape(code, true)) + "</code></pre>\n";
+      return '<pre><code class="' + this.options.langPrefix + escape$1(lang) + '">' + (escaped ? code : escape$1(code, true)) + "</code></pre>\n";
     }
     blockquote(quote) {
       return `<blockquote>
@@ -6545,7 +6649,7 @@ ${content}</tr>
             out += this.renderer.heading(
               this.parseInline(token.tokens),
               token.depth,
-              unescape(this.parseInline(token.tokens, this.textRenderer)),
+              unescape$1(this.parseInline(token.tokens, this.textRenderer)),
               this.slugger
             );
             continue;
@@ -6743,7 +6847,7 @@ ${content}</tr>
     return (e) => {
       e.message += "\nPlease report this to https://github.com/markedjs/marked.";
       if (silent) {
-        const msg = "<p>An error occurred:</p><pre>" + escape(e.message + "", true) + "</pre>";
+        const msg = "<p>An error occurred:</p><pre>" + escape$1(e.message + "", true) + "</pre>";
         if (async) {
           return Promise.resolve(msg);
         }
@@ -9573,6 +9677,229 @@ ${content}</tr>
     return v ? v.version : null;
   };
   var valid_1 = valid;
+  var md5$1 = { exports: {} };
+  var crypt = { exports: {} };
+  (function() {
+    var base64map = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", crypt$1 = {
+      rotl: function(n, b) {
+        return n << b | n >>> 32 - b;
+      },
+      rotr: function(n, b) {
+        return n << 32 - b | n >>> b;
+      },
+      endian: function(n) {
+        if (n.constructor == Number) {
+          return crypt$1.rotl(n, 8) & 16711935 | crypt$1.rotl(n, 24) & 4278255360;
+        }
+        for (var i = 0; i < n.length; i++)
+          n[i] = crypt$1.endian(n[i]);
+        return n;
+      },
+      randomBytes: function(n) {
+        for (var bytes = []; n > 0; n--)
+          bytes.push(Math.floor(Math.random() * 256));
+        return bytes;
+      },
+      bytesToWords: function(bytes) {
+        for (var words = [], i = 0, b = 0; i < bytes.length; i++, b += 8)
+          words[b >>> 5] |= bytes[i] << 24 - b % 32;
+        return words;
+      },
+      wordsToBytes: function(words) {
+        for (var bytes = [], b = 0; b < words.length * 32; b += 8)
+          bytes.push(words[b >>> 5] >>> 24 - b % 32 & 255);
+        return bytes;
+      },
+      bytesToHex: function(bytes) {
+        for (var hex = [], i = 0; i < bytes.length; i++) {
+          hex.push((bytes[i] >>> 4).toString(16));
+          hex.push((bytes[i] & 15).toString(16));
+        }
+        return hex.join("");
+      },
+      hexToBytes: function(hex) {
+        for (var bytes = [], c = 0; c < hex.length; c += 2)
+          bytes.push(parseInt(hex.substr(c, 2), 16));
+        return bytes;
+      },
+      bytesToBase64: function(bytes) {
+        for (var base64 = [], i = 0; i < bytes.length; i += 3) {
+          var triplet = bytes[i] << 16 | bytes[i + 1] << 8 | bytes[i + 2];
+          for (var j = 0; j < 4; j++)
+            if (i * 8 + j * 6 <= bytes.length * 8)
+              base64.push(base64map.charAt(triplet >>> 6 * (3 - j) & 63));
+            else
+              base64.push("=");
+        }
+        return base64.join("");
+      },
+      base64ToBytes: function(base64) {
+        base64 = base64.replace(/[^A-Z0-9+\/]/ig, "");
+        for (var bytes = [], i = 0, imod4 = 0; i < base64.length; imod4 = ++i % 4) {
+          if (imod4 == 0)
+            continue;
+          bytes.push((base64map.indexOf(base64.charAt(i - 1)) & Math.pow(2, -2 * imod4 + 8) - 1) << imod4 * 2 | base64map.indexOf(base64.charAt(i)) >>> 6 - imod4 * 2);
+        }
+        return bytes;
+      }
+    };
+    crypt.exports = crypt$1;
+  })();
+  var charenc = {
+    utf8: {
+      stringToBytes: function(str) {
+        return charenc.bin.stringToBytes(unescape(encodeURIComponent(str)));
+      },
+      bytesToString: function(bytes) {
+        return decodeURIComponent(escape(charenc.bin.bytesToString(bytes)));
+      }
+    },
+    bin: {
+      stringToBytes: function(str) {
+        for (var bytes = [], i = 0; i < str.length; i++)
+          bytes.push(str.charCodeAt(i) & 255);
+        return bytes;
+      },
+      bytesToString: function(bytes) {
+        for (var str = [], i = 0; i < bytes.length; i++)
+          str.push(String.fromCharCode(bytes[i]));
+        return str.join("");
+      }
+    }
+  };
+  var charenc_1 = charenc;
+  /*!
+   * Determine if an object is a Buffer
+   *
+   * @author   Feross Aboukhadijeh <https://feross.org>
+   * @license  MIT
+   */
+  var isBuffer_1 = function(obj) {
+    return obj != null && (isBuffer(obj) || isSlowBuffer(obj) || !!obj._isBuffer);
+  };
+  function isBuffer(obj) {
+    return !!obj.constructor && typeof obj.constructor.isBuffer === "function" && obj.constructor.isBuffer(obj);
+  }
+  function isSlowBuffer(obj) {
+    return typeof obj.readFloatLE === "function" && typeof obj.slice === "function" && isBuffer(obj.slice(0, 0));
+  }
+  (function() {
+    var crypt$1 = crypt.exports, utf8 = charenc_1.utf8, isBuffer2 = isBuffer_1, bin = charenc_1.bin, md52 = function(message2, options) {
+      if (message2.constructor == String)
+        if (options && options.encoding === "binary")
+          message2 = bin.stringToBytes(message2);
+        else
+          message2 = utf8.stringToBytes(message2);
+      else if (isBuffer2(message2))
+        message2 = Array.prototype.slice.call(message2, 0);
+      else if (!Array.isArray(message2) && message2.constructor !== Uint8Array)
+        message2 = message2.toString();
+      var m = crypt$1.bytesToWords(message2), l = message2.length * 8, a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+      for (var i = 0; i < m.length; i++) {
+        m[i] = (m[i] << 8 | m[i] >>> 24) & 16711935 | (m[i] << 24 | m[i] >>> 8) & 4278255360;
+      }
+      m[l >>> 5] |= 128 << l % 32;
+      m[(l + 64 >>> 9 << 4) + 14] = l;
+      var FF = md52._ff, GG = md52._gg, HH = md52._hh, II = md52._ii;
+      for (var i = 0; i < m.length; i += 16) {
+        var aa = a, bb = b, cc = c, dd = d;
+        a = FF(a, b, c, d, m[i + 0], 7, -680876936);
+        d = FF(d, a, b, c, m[i + 1], 12, -389564586);
+        c = FF(c, d, a, b, m[i + 2], 17, 606105819);
+        b = FF(b, c, d, a, m[i + 3], 22, -1044525330);
+        a = FF(a, b, c, d, m[i + 4], 7, -176418897);
+        d = FF(d, a, b, c, m[i + 5], 12, 1200080426);
+        c = FF(c, d, a, b, m[i + 6], 17, -1473231341);
+        b = FF(b, c, d, a, m[i + 7], 22, -45705983);
+        a = FF(a, b, c, d, m[i + 8], 7, 1770035416);
+        d = FF(d, a, b, c, m[i + 9], 12, -1958414417);
+        c = FF(c, d, a, b, m[i + 10], 17, -42063);
+        b = FF(b, c, d, a, m[i + 11], 22, -1990404162);
+        a = FF(a, b, c, d, m[i + 12], 7, 1804603682);
+        d = FF(d, a, b, c, m[i + 13], 12, -40341101);
+        c = FF(c, d, a, b, m[i + 14], 17, -1502002290);
+        b = FF(b, c, d, a, m[i + 15], 22, 1236535329);
+        a = GG(a, b, c, d, m[i + 1], 5, -165796510);
+        d = GG(d, a, b, c, m[i + 6], 9, -1069501632);
+        c = GG(c, d, a, b, m[i + 11], 14, 643717713);
+        b = GG(b, c, d, a, m[i + 0], 20, -373897302);
+        a = GG(a, b, c, d, m[i + 5], 5, -701558691);
+        d = GG(d, a, b, c, m[i + 10], 9, 38016083);
+        c = GG(c, d, a, b, m[i + 15], 14, -660478335);
+        b = GG(b, c, d, a, m[i + 4], 20, -405537848);
+        a = GG(a, b, c, d, m[i + 9], 5, 568446438);
+        d = GG(d, a, b, c, m[i + 14], 9, -1019803690);
+        c = GG(c, d, a, b, m[i + 3], 14, -187363961);
+        b = GG(b, c, d, a, m[i + 8], 20, 1163531501);
+        a = GG(a, b, c, d, m[i + 13], 5, -1444681467);
+        d = GG(d, a, b, c, m[i + 2], 9, -51403784);
+        c = GG(c, d, a, b, m[i + 7], 14, 1735328473);
+        b = GG(b, c, d, a, m[i + 12], 20, -1926607734);
+        a = HH(a, b, c, d, m[i + 5], 4, -378558);
+        d = HH(d, a, b, c, m[i + 8], 11, -2022574463);
+        c = HH(c, d, a, b, m[i + 11], 16, 1839030562);
+        b = HH(b, c, d, a, m[i + 14], 23, -35309556);
+        a = HH(a, b, c, d, m[i + 1], 4, -1530992060);
+        d = HH(d, a, b, c, m[i + 4], 11, 1272893353);
+        c = HH(c, d, a, b, m[i + 7], 16, -155497632);
+        b = HH(b, c, d, a, m[i + 10], 23, -1094730640);
+        a = HH(a, b, c, d, m[i + 13], 4, 681279174);
+        d = HH(d, a, b, c, m[i + 0], 11, -358537222);
+        c = HH(c, d, a, b, m[i + 3], 16, -722521979);
+        b = HH(b, c, d, a, m[i + 6], 23, 76029189);
+        a = HH(a, b, c, d, m[i + 9], 4, -640364487);
+        d = HH(d, a, b, c, m[i + 12], 11, -421815835);
+        c = HH(c, d, a, b, m[i + 15], 16, 530742520);
+        b = HH(b, c, d, a, m[i + 2], 23, -995338651);
+        a = II(a, b, c, d, m[i + 0], 6, -198630844);
+        d = II(d, a, b, c, m[i + 7], 10, 1126891415);
+        c = II(c, d, a, b, m[i + 14], 15, -1416354905);
+        b = II(b, c, d, a, m[i + 5], 21, -57434055);
+        a = II(a, b, c, d, m[i + 12], 6, 1700485571);
+        d = II(d, a, b, c, m[i + 3], 10, -1894986606);
+        c = II(c, d, a, b, m[i + 10], 15, -1051523);
+        b = II(b, c, d, a, m[i + 1], 21, -2054922799);
+        a = II(a, b, c, d, m[i + 8], 6, 1873313359);
+        d = II(d, a, b, c, m[i + 15], 10, -30611744);
+        c = II(c, d, a, b, m[i + 6], 15, -1560198380);
+        b = II(b, c, d, a, m[i + 13], 21, 1309151649);
+        a = II(a, b, c, d, m[i + 4], 6, -145523070);
+        d = II(d, a, b, c, m[i + 11], 10, -1120210379);
+        c = II(c, d, a, b, m[i + 2], 15, 718787259);
+        b = II(b, c, d, a, m[i + 9], 21, -343485551);
+        a = a + aa >>> 0;
+        b = b + bb >>> 0;
+        c = c + cc >>> 0;
+        d = d + dd >>> 0;
+      }
+      return crypt$1.endian([a, b, c, d]);
+    };
+    md52._ff = function(a, b, c, d, x, s, t2) {
+      var n = a + (b & c | ~b & d) + (x >>> 0) + t2;
+      return (n << s | n >>> 32 - s) + b;
+    };
+    md52._gg = function(a, b, c, d, x, s, t2) {
+      var n = a + (b & d | c & ~d) + (x >>> 0) + t2;
+      return (n << s | n >>> 32 - s) + b;
+    };
+    md52._hh = function(a, b, c, d, x, s, t2) {
+      var n = a + (b ^ c ^ d) + (x >>> 0) + t2;
+      return (n << s | n >>> 32 - s) + b;
+    };
+    md52._ii = function(a, b, c, d, x, s, t2) {
+      var n = a + (c ^ (b | ~d)) + (x >>> 0) + t2;
+      return (n << s | n >>> 32 - s) + b;
+    };
+    md52._blocksize = 16;
+    md52._digestsize = 16;
+    md5$1.exports = function(message2, options) {
+      if (message2 === void 0 || message2 === null)
+        throw new Error("Illegal argument " + message2);
+      var digestbytes = crypt$1.wordsToBytes(md52(message2, options));
+      return options && options.asBytes ? digestbytes : options && options.asString ? bin.bytesToString(digestbytes) : crypt$1.bytesToHex(digestbytes);
+    };
+  })();
+  var md5 = md5$1.exports;
   const RenderScript = lib.createRenderScript({
     name: "🖼️ 窗口设置"
   });
@@ -9984,7 +10311,97 @@ ${content}</tr>
       ...opts.extra ? [lib.h("div", { className: "aw-connect-hero-extra" }, [opts.extra])] : []
     ]);
   }
-  const IMG_LINK_RE = /https?:\/\/[^"'<\s一-鿿]+?\.(?:png|jpe?g|gif|bmp|webp|svg)(?:\?[^\s"'<>一-鿿]*)?(?:#[^\s"'<>一-鿿]*)?/g;
+  function isPopupBlocked(win) {
+    return win === null || win.closed;
+  }
+  function retryOpenWindow(options) {
+    var _a;
+    const opener = (_a = options.opener) != null ? _a : (...args) => window.open(...args);
+    const win = opener(...options.openArgs);
+    if (isPopupBlocked(win)) {
+      lib.$message.error({ content: "弹窗仍被拦截，请在浏览器地址栏允许本站弹窗后重试。" });
+      return null;
+    }
+    return win;
+  }
+  let currentGuide;
+  function showPopupBlockedGuide(options) {
+    if (currentGuide) {
+      currentGuide.options = options;
+      return currentGuide.promise;
+    }
+    const promise = new Promise((resolve) => {
+      currentGuide = { options, resolve, promise: void 0 };
+      const resolveSiteName = () => {
+        try {
+          return new URL(String(options.openArgs[0]), location.href).hostname || location.hostname;
+        } catch {
+          return location.hostname;
+        }
+      };
+      const {
+        siteName = resolveSiteName(),
+        guideImage = "https://cdn.ocsjs.com/public/images/cx_jfk_dialog_enable_guide.gif",
+        title = "⚠️ 弹窗被拦截",
+        confirmText = "重新打开",
+        cancelText = "取消"
+      } = options;
+      let settled = false;
+      const settle = (result) => {
+        settled = true;
+        resolve(result);
+      };
+      lib.$modal.confirm({
+        title,
+        width: 560,
+        maskCloseable: false,
+        content: lib.h("div", [
+          lib.$ui.notes([
+            "浏览器拦截了新窗口，脚本无法自动打开页面。",
+            [
+              "请点击地址栏右侧的 “弹出式窗口已拦截” 图标，",
+              `选择 “始终允许 ${siteName} 显示弹出式窗口和重定向” ，之后刷新页面即可全自动运行。`
+            ],
+            `或者点击下方 “${confirmText}” 按钮，手动打开本次窗口（用户真实点击不受拦截限制）。`
+          ]),
+          ...guideImage ? [
+            lib.h("img", {
+              src: guideImage,
+              title: "允许弹窗操作演示",
+              style: {
+                width: "100%",
+                marginTop: "8px",
+                border: "1px solid #e4e7ed",
+                borderRadius: "4px"
+              }
+            })
+          ] : []
+        ]),
+        confirmButtonText: confirmText,
+        cancelButtonText: cancelText,
+        onConfirm: () => {
+          const win = retryOpenWindow(currentGuide.options);
+          if (win) {
+            settle({ action: "retry-success", win });
+            return true;
+          }
+          return false;
+        },
+        onCancel: () => {
+          settle({ action: "cancel", win: null });
+        },
+        onClose: () => {
+          currentGuide = void 0;
+          if (!settled) {
+            settle({ action: "cancel", win: null });
+          }
+        }
+      });
+    });
+    currentGuide.promise = promise;
+    return promise;
+  }
+  const IMG_LINK_RE = /https?:\/\/[^"'<\s一-鿿]+?\.(?:png|jpe?g|gif|bmp|webp|svg)(?:\?[^\s"'<>一-鿿]*)?(?:#[^\s"'<>一-鿿]*)?/gi;
   const transformImgLinkOfQuestion = (question) => {
     const toImg = (text2) => text2.replace(IMG_LINK_RE, (img) => `<img src="${img}" />`);
     if (!/<img[\s>]/i.test(question)) {
@@ -10098,11 +10515,6 @@ ${content}</tr>
     }
   };
   const state$7 = {
-    console: {
-      listenerIds: {
-        logs: 0
-      }
-    },
     app: {
       listenerIds: {
         sync: 0,
@@ -10111,29 +10523,67 @@ ${content}</tr>
       }
     }
   };
+  function resolveConfigLabel(key) {
+    for (const project2 of definedProjects()) {
+      for (const scriptKey in project2.scripts) {
+        if (Object.prototype.hasOwnProperty.call(project2.scripts, scriptKey)) {
+          const script2 = project2.scripts[scriptKey];
+          for (const ck in script2.configs) {
+            if (Object.prototype.hasOwnProperty.call(script2.configs, ck) && lib.$.namespaceKey(script2.namespace, ck) === key) {
+              const label = script2.configs[ck].label;
+              return label ? `${script2.name} - ${label}` : key;
+            }
+          }
+        }
+      }
+    }
+    return key;
+  }
+  function formatConfigValue(value) {
+    if (value === void 0) {
+      return "（未设置）";
+    }
+    if (value === true) {
+      return "开";
+    }
+    if (value === false) {
+      return "关";
+    }
+    if (Array.isArray(value)) {
+      if (value.length === 0) {
+        return "无题库";
+      }
+      if (value.every((item) => item && typeof item === "object" && "name" in item && "url" in item)) {
+        const names = value.map((item) => item.name).join("、");
+        return `${value.length} 个题库（${names.length > 60 ? names.slice(0, 60) + "..." : names}）`;
+      }
+    }
+    const text2 = typeof value === "string" ? value : JSON.stringify(value);
+    return text2.length > 60 ? text2.slice(0, 60) + "..." : text2;
+  }
   const QUESTION_CACHE_ITEM_MAX_BYTES = 64 * 1024;
   const QUESTION_CACHE_TOTAL_MAX_BYTES = 1024 * 1024;
   const byteLengthOf = (text2) => new TextEncoder().encode(text2).length;
-  const localQuestionCaches = [];
-  function addToLocalQuestionCaches(items) {
+  const QUESTION_CACHE_TAB_KEY = "background.data.question-caches";
+  function mergeQuestionCaches(caches2, items) {
     for (const item of items) {
-      if (localQuestionCaches.find((c) => c.title === item.title && c.answer === item.answer) === void 0) {
-        localQuestionCaches.unshift(item);
+      if (caches2.find((c) => c.title === item.title && c.answer === item.answer) === void 0) {
+        caches2.unshift(item);
       }
     }
-    localQuestionCaches.splice(200);
+    caches2.splice(200);
     let totalBytes = 0;
-    for (let i = 0; i < localQuestionCaches.length; i++) {
-      totalBytes += byteLengthOf(localQuestionCaches[i].title) + byteLengthOf(localQuestionCaches[i].answer);
+    for (let i = 0; i < caches2.length; i++) {
+      totalBytes += byteLengthOf(caches2[i].title) + byteLengthOf(caches2[i].answer);
       if (totalBytes > QUESTION_CACHE_TOTAL_MAX_BYTES) {
-        localQuestionCaches.splice(i);
+        caches2.splice(i);
         break;
       }
     }
   }
-  function findInLocalQuestionCaches(title) {
+  function findInQuestionCaches(caches2, title) {
     const results = [];
-    for (const cache of localQuestionCaches) {
+    for (const cache of caches2) {
       if (cache.title.trim() === title.trim()) {
         results.push({
           name: cache.from,
@@ -10144,20 +10594,6 @@ ${content}</tr>
     }
     return results;
   }
-  const questionCacheTopStore = {
-    add: lib.cors.defineTopFunction((items) => {
-      addToLocalQuestionCaches(items);
-    }),
-    search: lib.cors.defineTopFunction((title) => {
-      return JSON.stringify(findInLocalQuestionCaches(title));
-    }),
-    list: lib.cors.defineTopFunction(() => {
-      return JSON.stringify(localQuestionCaches);
-    }),
-    clear: lib.cors.defineTopFunction(() => {
-      localQuestionCaches.length = 0;
-    })
-  };
   function onDevtoolsOpen(callback) {
     let triggered = false;
     const trigger = () => {
@@ -10210,7 +10646,7 @@ ${content}</tr>
             defaultValue: []
           }
         },
-        onrender({ panel }) {
+        methods() {
           const getTypeDesc = (type) => type === "info" ? "信息" : type === "error" ? "错误" : type === "warn" ? "警告" : type === "debug" ? "调试" : "日志";
           const createLog = (log) => {
             const date = new Date(log.time);
@@ -10237,51 +10673,37 @@ ${content}</tr>
             });
             return item;
           };
-          const showLogs = () => {
-            const div2 = lib.h("div", { className: "card console" });
-            const logs2 = this.cfg.logs.map((log) => createLog(log));
-            if (logs2.length) {
-              div2.replaceChildren(...logs2);
-            } else {
-              div2.replaceChildren(
-                lib.h("div", "暂无任何日志", (div3) => {
-                  div3.style.textAlign = "center";
-                })
-              );
-            }
-            return { div: div2, logs: logs2 };
-          };
-          const isScrollBottom = (div2) => {
-            const { scrollHeight, scrollTop, clientHeight } = div2;
-            return scrollTop + clientHeight + 50 > scrollHeight;
-          };
-          const { div, logs } = showLogs();
-          let lastRenderedLog = this.cfg.logs[this.cfg.logs.length - 1];
-          this.offConfigChange(state$7.console.listenerIds.logs);
-          state$7.console.listenerIds.logs = this.onConfigChange("logs", (logs2) => {
-            const startIndex = lastRenderedLog ? logs2.lastIndexOf(lastRenderedLog) + 1 : 0;
-            lastRenderedLog = logs2[logs2.length - 1];
-            let lastLogEl;
-            for (const log of logs2.slice(startIndex)) {
-              lastLogEl = createLog(log);
-              div.append(lastLogEl);
-            }
-            if (lastLogEl) {
-              setTimeout(() => {
-                if (isScrollBottom(div)) {
-                  lastLogEl == null ? void 0 : lastLogEl.scrollIntoView();
-                }
-              }, 10);
-            }
-          });
-          const show = () => {
-            panel.body.replaceChildren(div);
-            setTimeout(() => {
+          return {
+            renderLogs: () => {
               var _a;
-              (_a = logs[logs.length - 1]) == null ? void 0 : _a.scrollIntoView();
-            }, 10);
+              if (this.panel) {
+                const div = lib.h("div", { className: "card console" });
+                const logs = this.cfg.logs.map((log) => createLog(log));
+                if (logs.length) {
+                  div.replaceChildren(...logs);
+                } else {
+                  div.replaceChildren(
+                    lib.h("div", "暂无任何日志", (div2) => {
+                      div2.style.textAlign = "center";
+                    })
+                  );
+                }
+                (_a = this.panel) == null ? void 0 : _a.body.replaceChildren(div);
+                setTimeout(() => {
+                  var _a2;
+                  (_a2 = logs[logs.length - 1]) == null ? void 0 : _a2.scrollIntoView();
+                }, 10);
+              }
+            }
           };
-          show();
+        },
+        oncomplete() {
+          this.onConfigChange("logs", (logs) => {
+            this.methods.renderLogs();
+          });
+        },
+        onrender() {
+          this.methods.renderLogs();
         }
       }),
       render: RenderScript,
@@ -10307,11 +10729,9 @@ ${content}</tr>
               if (items.length === 0) {
                 return;
               }
-              if (lib.$gm.isInGMContext() === false) {
-                addToLocalQuestionCaches(items);
-              } else {
-                await questionCacheTopStore.add(items);
-              }
+              const caches2 = await lib.$store.getTab(QUESTION_CACHE_TAB_KEY) || [];
+              mergeQuestionCaches(caches2, items);
+              await lib.$store.setTab(QUESTION_CACHE_TAB_KEY, caches2, { notify: false });
             },
             addQuestionCacheFromWorkResult(swr) {
               BackgroundProject.scripts.data.methods.addQuestionCache(
@@ -10331,14 +10751,15 @@ ${content}</tr>
               if (CommonProject.scripts.settings.cfg.enableQuestionCaches === false) {
                 return await whenSearchEmpty();
               }
-              const results = lib.$gm.isInGMContext() === false ? findInLocalQuestionCaches(title) : JSON.parse(await questionCacheTopStore.search(title) || "[]");
+              const caches2 = await lib.$store.getTab(QUESTION_CACHE_TAB_KEY) || [];
+              const results = findInQuestionCaches(caches2, title);
               if (results.length === 0) {
                 return await whenSearchEmpty();
               }
               return results;
             },
             showQuestionCaches: async () => {
-              const questionCaches = lib.$gm.isInGMContext() === false ? localQuestionCaches.map((c) => ({ ...c })) : JSON.parse(await questionCacheTopStore.list() || "[]");
+              const questionCaches = await lib.$store.getTab(QUESTION_CACHE_TAB_KEY) || [];
               const list = questionCaches.map(
                 (c) => lib.h(
                   "div",
@@ -10385,11 +10806,7 @@ ${content}</tr>
                         countEl,
                         lib.$ui.button("清空题库缓存", {}, (btn) => {
                           btn.onclick = async () => {
-                            if (lib.$gm.isInGMContext() === false) {
-                              localQuestionCaches.length = 0;
-                            } else {
-                              await questionCacheTopStore.clear();
-                            }
+                            await lib.$store.setTab(QUESTION_CACHE_TAB_KEY, [], { notify: false });
                             countEl.innerText = "当前缓存数量：0";
                             list.forEach((el) => el.remove());
                           };
@@ -10431,6 +10848,9 @@ ${content}</tr>
           sync_status: {
             defaultValue: "unconnect"
           },
+          syncMd5: {
+            defaultValue: ""
+          },
           closeSync: {
             defaultValue: false,
             label: "关闭同步",
@@ -10440,8 +10860,6 @@ ${content}</tr>
           }
         },
         onrender({ panel }) {
-          panel.lockWrapper.remove();
-          panel.configsContainer.classList.remove("lock");
           const update = () => {
             if (this.cfg.closeSync) {
               const tip = lib.h("div", { className: "notes card" }, ["已关闭同步。"]);
@@ -10457,6 +10875,11 @@ ${content}</tr>
               panel.body.replaceChildren(lib.h("hr"), tip);
             } else if (this.cfg.sync_status === "not_open_sync") {
               const tip = lib.h("div", { className: "notes card" }, ["桌面端软件未开启配置同步功能"]);
+              panel.body.replaceChildren(lib.h("hr"), tip);
+            } else if (this.cfg.sync_status === "branch") {
+              const tip = lib.h("div", { className: "notes card" }, [
+                "软件配置与上次同步一致，已保留本地分支修改（您在脚本侧的修改不会被覆盖）。"
+              ]);
               panel.body.replaceChildren(lib.h("hr"), tip);
             } else if (this.cfg.sync_status === "empty_config") {
               const tip = lib.h("div", { className: "notes card" }, ["已成功连接到软件，但配置为空。"]);
@@ -10559,51 +10982,116 @@ ${content}</tr>
                   }
                 }
               }
+              const currentMd5 = md5(JSON.stringify(res));
+              const lastMd5 = this.cfg.syncMd5 || "";
+              if (lastMd5) {
+                if (currentMd5 === lastMd5) {
+                  this.cfg.sync_status = "branch";
+                  return;
+                }
+                const configDiffs = [];
+                for (const key in res) {
+                  if (Object.prototype.hasOwnProperty.call(res, key)) {
+                    if (key.endsWith(".notes")) {
+                      continue;
+                    }
+                    const localValue = lib.$store.get(key);
+                    if (JSON.stringify(localValue) !== JSON.stringify(res[key])) {
+                      configDiffs.push({
+                        label: resolveConfigLabel(key),
+                        local: formatConfigValue(localValue),
+                        remote: formatConfigValue(res[key])
+                      });
+                    }
+                  }
+                }
+                const shouldSync = await new Promise((resolve) => {
+                  let settled = false;
+                  let countdown = 10;
+                  const finish = (sync) => {
+                    if (settled) {
+                      return;
+                    }
+                    settled = true;
+                    clearInterval(timer);
+                    modal2 == null ? void 0 : modal2.remove();
+                    resolve(sync);
+                  };
+                  const keepButton = lib.h("button", { className: "base-style-button-secondary" }, (btn) => {
+                    btn.onclick = () => finish(false);
+                  });
+                  keepButton.innerText = `保留我的修改 (${countdown}s)`;
+                  const syncButton = lib.h(
+                    "button",
+                    { className: "base-style-button", style: { marginLeft: "4px" }, innerText: "执行同步" },
+                    (btn) => {
+                      btn.onclick = () => finish(true);
+                    }
+                  );
+                  const timer = setInterval(() => {
+                    countdown--;
+                    if (countdown <= 0) {
+                      finish(false);
+                    } else {
+                      keepButton.innerText = `保留我的修改 (${countdown}s)`;
+                    }
+                  }, 1e3);
+                  const modal2 = lib.$modal.confirm({
+                    title: "配置同步冲突",
+                    maskCloseable: false,
+                    width: 600,
+                    content: lib.h("div", [
+                      lib.$ui.notes([
+                        "检测到桌面软件中的 OCS 配置已更新，与当前脚本中的设置不一致：",
+                        [lib.h("b", "「执行同步」"), "：使用软件中的配置覆盖当前脚本设置；"],
+                        [lib.h("b", "「保留我的修改」"), "：保留当前脚本中的分支修改（默认，倒计时结束后自动选择）。"]
+                      ]),
+                      configDiffs.length ? lib.h("div", { style: { marginTop: "8px" } }, [
+                        lib.h(
+                          "div",
+                          { style: { fontWeight: "bold", marginBottom: "4px" } },
+                          `不一致的配置项（${configDiffs.length}）：`
+                        ),
+                        lib.h(
+                          "div",
+                          { style: { maxHeight: "200px", overflow: "auto", fontSize: "12px" } },
+                          configDiffs.map(
+                            (d) => lib.h(
+                              "div",
+                              {
+                                style: {
+                                  padding: "4px 8px",
+                                  marginBottom: "4px",
+                                  background: "#f5f5f5",
+                                  borderRadius: "4px"
+                                }
+                              },
+                              [
+                                lib.h("span", { style: { fontWeight: "bold" } }, d.label + "："),
+                                lib.h("code", { style: { color: "#67c23a" } }, d.local),
+                                lib.h("span", { style: { margin: "0 4px", color: "#909399" } }, "→"),
+                                lib.h("code", { style: { color: "#e6a23c" } }, d.remote)
+                              ]
+                            )
+                          )
+                        )
+                      ]) : lib.h("div")
+                    ]),
+                    footer: lib.h("div", [keepButton, syncButton])
+                  });
+                });
+                if (!shouldSync) {
+                  this.cfg.syncMd5 = currentMd5;
+                  this.cfg.sync_status = "branch";
+                  return;
+                }
+              }
               for (const key in res) {
                 if (Object.prototype.hasOwnProperty.call(res, key)) {
                   lib.$store.set(key, res[key]);
                 }
               }
-              for (const project2 of definedProjects()) {
-                if (project2.name === BackgroundProject.name) {
-                  continue;
-                }
-                for (const key in project2.scripts) {
-                  if (Object.prototype.hasOwnProperty.call(project2.scripts, key)) {
-                    const script2 = project2.scripts[key];
-                    const originalRender = script2.onrender;
-                    script2.onrender = ({ panel, header: header2 }) => {
-                      var _a2, _b;
-                      originalRender == null ? void 0 : originalRender({ panel, header: header2 });
-                      if (panel.configsContainer.children.length) {
-                        panel.configsContainer.classList.add("lock");
-                        panel.lockWrapper.style.width = ((_a2 = panel.configsContainer.clientWidth) != null ? _a2 : panel.clientWidth) + "px";
-                        panel.lockWrapper.style.height = ((_b = panel.configsContainer.clientHeight) != null ? _b : panel.clientHeight) + "px";
-                        panel.configsContainer.prepend(panel.lockWrapper);
-                        panel.lockWrapper.title = "🚫已同步OCS桌面版软件配置，如需修改请在桌面版软件的左侧栏设置-通用设置-OCS配置，中进行修改。\n\n或者前往脚本悬浮窗:后台-软件配置同步 关闭配置同步功能。\n\n可双击强制修改，并关闭同步配置";
-                        panel.lockWrapper = lib.$ui.tooltip(panel.lockWrapper);
-                        panel.lockWrapper.addEventListener("dblclick", () => {
-                          var _a3;
-                          panel.configsContainer.classList.remove("lock");
-                          panel.lockWrapper.remove();
-                          script2.onrender = originalRender;
-                          lib.$message.warn({
-                            content: "已解除配置同步，可正常修改配置。想开启同步请前往：后台-软件配置同步",
-                            duration: 10
-                          });
-                          this.cfg.closeSync = true;
-                          if (script2.panel && script2.header) {
-                            (_a3 = script2.onrender) == null ? void 0 : _a3.call(script2, { panel: script2.panel, header: script2.header });
-                          }
-                        });
-                      }
-                    };
-                    if (script2.panel && script2.header) {
-                      script2.onrender({ panel: script2.panel, header: script2.header });
-                    }
-                  }
-                }
-              }
+              this.cfg.syncMd5 = currentMd5;
               this.cfg.sync_status = "synced";
             } catch (e) {
               console.error(e);
@@ -11176,6 +11664,7 @@ ${content}</tr>
             [CXProject.scripts.studyDispatcher, CXProject.scripts.study],
             CXProject.scripts.work,
             CXProject.scripts.autoRead,
+            CXProject.scripts.jfk,
             ZHSProject.scripts["study-center"],
             ZHSProject.scripts["work-center"],
             ICourseProject.scripts["study-center"],
@@ -11200,7 +11689,7 @@ ${content}</tr>
             return void 0;
           }).find((m) => m !== void 0);
           if (currentStudyScript) {
-            await lib.$menu("🖥️", { scriptPanelLink: currentStudyScript });
+            await lib.$menu(currentStudyScript.name || "🖥️", { scriptPanelLink: currentStudyScript });
             BackgroundProject.scripts.render.methods.pin(currentStudyScript);
           }
         }
@@ -12286,6 +12775,7 @@ ${content}</tr>
   const answerWrapperEmptyWarning = lib.cors.defineTopFunction((duration) => {
     const setting = lib.h("button", { className: "base-style-button-secondary" }, "通用-全局设置");
     setting.onclick = () => {
+      BackgroundProject.scripts.render.methods.normal();
       BackgroundProject.scripts.render.methods.pin(CommonProject.scripts.settings);
       setTimeout(() => {
         var _a, _b;
@@ -13032,7 +13522,11 @@ ${content}</tr>
                   "textarea",
                   {
                     className: "modal-input",
-                    style: { minHeight: "250px", width: "calc(100% - 20px)", maxWidth: "100%" },
+                    style: {
+                      minHeight: document.documentElement.clientHeight < 800 ? "120px" : "240px",
+                      width: "calc(100% - 20px)",
+                      maxWidth: "100%"
+                    },
                     placeholder: aw.length ? "重新输入题库配置" : "输入你的题库配置...，不会请看上方填写教程"
                   },
                   aw.length === 0 ? "" : JSON.stringify(aw, null, 4)
@@ -13487,7 +13981,7 @@ ${content}</tr>
               ]
             ],
             attrs: {
-              title: "提交方式（提交率）：设置自动答题结束后如何保存/提交答案\n鼠标悬浮在选项上可以查看每个选项的具体解释。\n\n注意：提交率无法控制题库的正确率，题库搜索到的答案不一定正确。"
+              title: "提交方式（提交率）：设置自动答题结束后如何保存/提交答案\n鼠标悬浮在选项上可以查看每个选项的具体解释。\n\n注意：提交率无法控制题库的正确率，题库搜索到的答案不一定正确。\n目前仅超星、中国大学MOOC可使用此设置，其他需要手动提交。"
             }
           },
           "work-when-no-job": {
@@ -14498,7 +14992,8 @@ ${content}</tr>
       currentMedia: void 0,
       stopInterval: 0,
       stopMessage: void 0
-    }
+    },
+    loading_msg: void 0
   };
   const remote_not_required_pages = [
     "fusioncourseh5.zhihuishu.com",
@@ -14514,12 +15009,18 @@ ${content}</tr>
   class StudyVideoH5 {
     constructor() {
       this.remotePage = void 0;
+      this.dialogHandling = false;
     }
     async init() {
       this.remotePage = await BackgroundProject.scripts.dev.methods.getRemotePlaywrightCurrentPage();
       if (!this.remotePage) {
         throw $playwright.showError();
       }
+    }
+    async waitForDialogClosed() {
+      return await waitFor(() => this.dialogHandling === false, { timeout_seconds: 60 }).catch(
+        (e) => $msgwc.error("弹窗处理超时：" + String(e))
+      );
     }
     getCourseName() {
       var _a;
@@ -14530,20 +15031,25 @@ ${content}</tr>
       return ((_a = root2.querySelector(".catalogue_title")) == null ? void 0 : _a.textContent) || "未知章节";
     }
     getNext(opts) {
-      let videoItems = Array.from(document.querySelectorAll(".clearfix.video"));
-      if (!opts.restudy) {
-        videoItems = videoItems.filter((el) => el.querySelector(".time_icofinish") === null);
-      }
-      for (let i = 0; i < videoItems.length; i++) {
-        const item = videoItems[i];
-        if (item.classList.contains("current_play")) {
-          return videoItems[i + (opts.next ? 1 : 0)];
-        }
-      }
-      return videoItems[0];
+      const videoItems = Array.from(document.querySelectorAll(".clearfix.video"));
+      const current_index = videoItems.findIndex((item) => item.classList.contains("current_play"));
+      return videoItems.find((item, index) => {
+        const is_finish = !!item.querySelector(".time_icofinish");
+        return index > current_index && (opts.restudy || !is_finish);
+      });
+    }
+    getCurrentHandel() {
+      const videoItems = Array.from(document.querySelectorAll(".clearfix.video"));
+      return videoItems.find((item) => item.classList.contains("current_play"));
     }
     async switchPlaybackRate(rate) {
       var _a;
+      try {
+        await waitForElement(".speedList", { timeout_seconds: 3 });
+      } catch {
+        $msgwc.warn("找不到切换按钮、倍速切换功能将跳过");
+        return;
+      }
       const controlsBar = lib.$el(".controlsBar");
       const sl = lib.$el(".speedList");
       if (controlsBar && sl) {
@@ -14559,6 +15065,12 @@ ${content}</tr>
       }
     }
     async switchLine(definition2) {
+      try {
+        await waitForElement(".definiLines", { timeout_seconds: 3 });
+      } catch {
+        $msgwc.warn("找不到切换按钮、倍速切换功能将跳过");
+        return;
+      }
       const controlsBar = lib.$el(".controlsBar");
       const dl = lib.$el(".definiLines");
       if (controlsBar && dl) {
@@ -14579,44 +15091,64 @@ ${content}</tr>
       var _a;
       return ((_a = lib.$$el(".clearfix.video")) == null ? void 0 : _a.length) > 0;
     }
-    hideDialog() {
-      lib.$$el(".el-dialog__wrapper").forEach((dialog) => {
-        dialog.remove();
+    async hideDialog() {
+      this.dialogHandling = true;
+      await waitForElement(".el-dialog__wrapper", { timeout_seconds: 3 }).then(() => {
+        lib.$$el(".el-dialog__wrapper").forEach((dialog) => {
+          dialog.remove();
+        });
+      }).catch(() => {
+      }).finally(() => {
+        this.dialogHandling = false;
       });
     }
     async handleTestDialog() {
-      var _a, _b;
-      const items = lib.$$el("#playTopic-dialog .el-pager .number");
-      if (items.length) {
-        for (const item of items) {
-          if (item.classList.contains("active") === false) {
-            item.click();
-            await lib.$.sleep(500);
-          }
-          const options = lib.$$el("#playTopic-dialog ul .topic-item");
-          if (options.length !== 0) {
-            await waitForCaptcha();
-            $render.moveToEdge();
-            const random = Math.floor(Math.random() * options.length);
-            await lib.$.sleep(1e3);
-            const btn_selector = `#playTopic-dialog .topic .radio ul > li:nth-child(${random + 1})`;
-            if (this.remotePage) {
-              await this.remotePage.click(btn_selector);
-            } else {
-              (_a = lib.$el(btn_selector)) == null ? void 0 : _a.click();
+      this.dialogHandling = true;
+      const selector = "#playTopic-dialog .el-pager .number";
+      await waitForElement(() => document.querySelector(selector)).then(async () => {
+        var _a, _b;
+        const items = Array.from(document.querySelectorAll("#playTopic-dialog .el-pager .number"));
+        if (items.length) {
+          this.dialogHandling = true;
+          try {
+            for (const item of items) {
+              if (item.classList.contains("active") === false) {
+                item.click();
+                await lib.$.sleep(500);
+              }
+              const options = lib.$$el("#playTopic-dialog ul .topic-item");
+              if (options.length !== 0) {
+                await waitForCaptcha();
+                $render.moveToEdge();
+                const random = Math.floor(Math.random() * options.length);
+                await lib.$.sleep(1e3);
+                const btn_selector = `#playTopic-dialog .topic .radio ul > li:nth-child(${random + 1})`;
+                if (this.remotePage) {
+                  await this.remotePage.click(btn_selector);
+                } else {
+                  (_a = lib.$el(btn_selector)) == null ? void 0 : _a.click();
+                }
+                await lib.$.sleep(1e3);
+              }
             }
             await lib.$.sleep(1e3);
+            const close_btn_selector = "#playTopic-dialog .close-btn,#playTopic-dialog .btn";
+            if (this.remotePage) {
+              await this.remotePage.click(close_btn_selector);
+            } else {
+              (_b = lib.$el(close_btn_selector)) == null ? void 0 : _b.click();
+            }
+          } catch (e) {
+            $msgwc.error("处理弹窗测验时报错：" + String(e));
+          } finally {
+            this.dialogHandling = false;
           }
         }
-        await lib.$.sleep(1e3);
-        const close_btn_selector = "#playTopic-dialog .close-btn,#playTopic-dialog .btn";
-        if (this.remotePage) {
-          await this.remotePage.click(close_btn_selector);
-        } else {
-          (_b = lib.$el(close_btn_selector)) == null ? void 0 : _b.click();
-        }
-      }
-      await lib.$.sleep(3e3);
+      }).catch(() => {
+      }).finally(() => {
+        this.dialogHandling = false;
+      });
+      await lib.$.sleep(1e3);
       await this.handleTestDialog();
     }
   }
@@ -14692,11 +15224,11 @@ ${content}</tr>
         const item = videoItems[i];
         if (is_resource_box_mode) {
           if (item.classList.contains("activeNode")) {
-            return videoItems[i + (opts.next ? 1 : 0)];
+            return videoItems[i + 1];
           }
         } else {
           if (item.classList.contains("current_play")) {
-            return videoItems[i + (opts.next ? 1 : 0)];
+            return videoItems[i + 1];
           }
         }
       }
@@ -14736,21 +15268,16 @@ ${content}</tr>
       for (let i = 0; i < videoItems.length; i++) {
         const item = videoItems[i];
         if (item.classList.contains("current")) {
-          return videoItems[i + (opts.next ? 1 : 0)];
+          return videoItems[i + 1];
         }
       }
       return videoItems[0];
-    }
-    hideDialog() {
-      lib.$$el(".el-overlay,.el-dialog").forEach((dialog) => {
-        dialog.style.display = "none";
-      });
     }
     async handleTestDialog(remotePage) {
       const question_box = lib.$el(".ai-test-question-wrapper");
       const done = lib.$el(".ai-test-question-wrapper .done");
       if (question_box) {
-        lib.$message.info("正在关闭弹窗测验...");
+        lib.$message.info("正在关闭弹窗测验...（随机选择，不接入题库）");
         const close_btn = lib.$el(".close-box", question_box);
         if (done) {
           if (close_btn) {
@@ -14831,21 +15358,35 @@ ${content}</tr>
       for (let i = 0; i < jobs.length; i++) {
         const item = jobs[i];
         if (item.classList.contains("current")) {
-          return jobs[i + (opts.next ? 1 : 0)];
+          return jobs[i + 1];
         }
       }
       return jobs[0];
     }
-    hideDialog() {
-      lib.$$el(".el-overlay,.el-dialog").forEach((dialog) => {
-        dialog.style.display = "none";
-      });
-    }
     async handleTestDialog(remotePage) {
-      const question_box = lib.$el(".ai-class-exercise-dialog");
-      if (question_box) {
+      this.dialogHandling = true;
+      await waitForElement(() => document.querySelector(".ai-class-exercise-dialog, .el-dialog")).then(async () => {
+        const close = async () => {
+          const close_btn = lib.$el(".ai-class-exercise-dialog .header-icon");
+          if (close_btn) {
+            if (remotePage) {
+              await remotePage.hover(".ai-class-exercise-dialog .header-icon");
+              await remotePage.click(".ai-class-exercise-dialog .header-icon");
+            } else {
+              close_btn.click();
+            }
+          }
+        };
+        if (document.querySelector(".ai-class-exercise-dialog button.is-finish")) {
+          await close();
+          return;
+        }
         const options = lib.$$el(".ques-list .item .option");
-        lib.$message.info("正在关闭弹窗测验...");
+        if (options.length === 0) {
+          await close();
+          return;
+        }
+        lib.$message.info("正在关闭弹窗测验...（随机选择，不接入题库）");
         if (options.length !== 0) {
           await waitForCaptcha();
           BackgroundProject.scripts.render.methods.minimize();
@@ -14869,18 +15410,13 @@ ${content}</tr>
             submit_btn.click();
           }
         }
-        const close_btn = lib.$el(".ai-class-exercise-dialog .header-icon");
-        if (close_btn) {
-          if (remotePage) {
-            await remotePage.hover(".ai-class-exercise-dialog .header-icon");
-            await remotePage.click(".ai-class-exercise-dialog .header-icon");
-          } else {
-            close_btn.click();
-          }
-        }
+        await close();
         lib.$message.info("弹窗测验已关闭");
-      }
-      await lib.$.sleep(3e3);
+      }).catch(() => {
+      }).finally(() => {
+        this.dialogHandling = false;
+      });
+      await lib.$.sleep(1e3);
       await this.handleTestDialog(remotePage);
     }
   }
@@ -14914,15 +15450,10 @@ ${content}</tr>
       for (let i = 0; i < jobs.length; i++) {
         const item = jobs[i];
         if (item.querySelector(".active-file")) {
-          return jobs[i + (opts.next ? 1 : 0)];
+          return jobs[i + 1];
         }
       }
       return jobs[0];
-    }
-    hideDialog() {
-      lib.$$el(".el-overlay,.el-dialog").forEach((dialog) => {
-        dialog.style.display = "none";
-      });
     }
   }
   class HikeV2 extends StudyVideoH5 {
@@ -14947,12 +15478,8 @@ ${content}</tr>
       );
       const current_index = jobs.findIndex((job) => job.classList.contains("is-current"));
       return jobs.find((job, i) => {
-        return i > current_index && (opts.restudy ? true : !job.querySelector("label.success"));
-      });
-    }
-    hideDialog() {
-      lib.$$el(".el-overlay,.el-dialog").forEach((dialog) => {
-        dialog.style.display = "none";
+        const is_finish = job.querySelector("label.success");
+        return i > current_index && (opts.restudy || is_finish);
       });
     }
   }
@@ -14977,7 +15504,6 @@ ${content}</tr>
         },
         oncomplete() {
           BackgroundProject.scripts.render.methods.pin(this);
-          ensureWideViewport();
         },
         onrender({ panel }) {
           if (lib.$gm.isInGMContext()) {
@@ -15019,9 +15545,53 @@ ${content}</tr>
         ],
         namespace: zhsStudyNamespace,
         configs: studyCenterConfigs,
+        onrender({ panel }) {
+          if (lib.$gm.isInGMContext() && location.origin.includes("studyvideoh5.zhihuishu.com")) {
+            panel.body.replaceChildren(
+              lib.h("hr"),
+              lib.$ui.button("⏰检测是否需要规律学习", {}, (btn) => {
+                btn.style.marginRight = "12px";
+                btn.onclick = () => {
+                  var _a;
+                  const href = ((_a = document.querySelector("[href*=stuLearnReportNew]")) == null ? void 0 : _a.getAttribute("href")) || "";
+                  if (href) {
+                    lib.$modal.alert({
+                      title: "规律学习检测",
+                      content: `自动检测功能已失效，<a href="${href}"> -> 点击此处 <- </a> 前往成绩分析页面，点击 <b>"学习习惯"</b> 即可查看习惯分详情。`
+                    });
+                  } else {
+                    lib.$modal.alert({
+                      title: "提示",
+                      content: "自动检测功能已失效，请自行前往成绩分析页面，点击学习习惯即可查看习惯分详情。"
+                    });
+                  }
+                };
+              }),
+              lib.$ui.button("📘查看学习记录", {}, (btn) => {
+                btn.onclick = () => {
+                  lib.$modal.alert({
+                    title: "学习记录",
+                    content: lib.$ui.notes(
+                      ZHSProject.scripts["gxk-study"].cfg.studyRecord.map((r) => {
+                        const date = new Date(r.date);
+                        return [
+                          `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, "0")}-${date.getDate().toString().padStart(2, "0")}`,
+                          lib.$ui.notes(r.courses.map((course) => `${course.name} - ${optimizeSecond(course.time)}`))
+                        ];
+                      })
+                    )
+                  });
+                };
+              })
+            );
+          }
+        },
         oncomplete() {
           migrateZhsStudyConfigs();
           BackgroundProject.scripts.render.methods.pin(this);
+          if (location.origin.includes("studyvideoh5.zhihuishu.com")) {
+            adjustViewportScale();
+          }
         }
       }),
       "work-center": new lib.Script({
@@ -15072,7 +15642,6 @@ ${content}</tr>
           },
           stopTime,
           restudy,
-          reloadWhenError,
           volume,
           definition,
           playbackRate: playbackRate$1
@@ -15103,52 +15672,16 @@ ${content}</tr>
             }
           };
         },
-        onrender({ panel }) {
-          panel.body.replaceChildren(
-            lib.h("hr"),
-            lib.$ui.button("⏰检测是否需要规律学习", {}, (btn) => {
-              btn.style.marginRight = "12px";
-              btn.onclick = () => {
-                var _a;
-                const href = ((_a = document.querySelector("[href*=stuLearnReportNew]")) == null ? void 0 : _a.getAttribute("href")) || "";
-                if (href) {
-                  lib.$modal.alert({
-                    title: "规律学习检测",
-                    content: `自动检测功能已失效，<a href="${href}"> -> 点击此处 <- </a> 前往成绩分析页面，点击 <b>"学习习惯"</b> 即可查看习惯分详情。`
-                  });
-                } else {
-                  lib.$modal.alert({
-                    title: "提示",
-                    content: "自动检测功能已失效，请自行前往成绩分析页面，点击学习习惯即可查看习惯分详情。"
-                  });
-                }
-              };
-            }),
-            lib.$ui.button("📘查看学习记录", {}, (btn) => {
-              btn.onclick = () => {
-                lib.$modal.alert({
-                  title: "学习记录",
-                  content: lib.$ui.notes(
-                    this.cfg.studyRecord.map((r) => {
-                      const date = new Date(r.date);
-                      return [
-                        `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, "0")}-${date.getDate().toString().padStart(2, "0")}`,
-                        lib.$ui.notes(r.courses.map((course) => `${course.name} - ${optimizeSecond(course.time)}`))
-                      ];
-                    })
-                  )
-                });
-              };
-            })
-          );
-        },
         onactive() {
           this.cfg.stopTime = "0";
           if (this.cfg.playbackRate) {
             this.cfg.playbackRate = parseFloat(this.cfg.playbackRate.toString());
           }
+          state$5.loading_msg = lib.$message.info({ content: "等待视频加载中...，如果加载卡顿请刷新界面。", duration: 60 });
         },
         async oncomplete() {
+          var _a;
+          (_a = state$5.loading_msg) == null ? void 0 : _a.remove();
           migrateZhsStudyConfigs();
           const type = location.href.includes("fusioncourseh5") ? "AI课程" : location.href.includes("studyplush5") ? "新共享课" : location.href.includes("studywisdomh5") ? "新智慧共享课" : "共享课";
           const ProcessorConstructor = location.href.includes("fusioncourseh5") ? FusionCourseH5 : location.href.includes("studyplush5") || location.href.includes("studywisdomh5") ? StudyPlusH5 : StudyVideoH5;
@@ -15203,58 +15736,83 @@ ${content}</tr>
             lib.$$el(".v-modal,.mask").forEach((modal2) => {
               modal2.remove();
             });
-            fixProcessBar();
+            fixProcessBar$1();
           }, 3e3);
           lib.$message.info({ content: "3秒后开始学习", duration: 3 });
           const remotePage = processor.remotePage;
-          const study2 = async (opts) => {
+          const study2 = async () => {
+            var _a2, _b;
+            if (type === "AI课程" && document.querySelector(".preview-warp .doc-box,.preview-warp .ppt-box")) {
+              lib.$message.info({ content: "检测到PPT资源，即将跳过..." });
+              await lib.$.sleep(2e3);
+              return;
+            }
+            const media = await waitForMedia({ timeout: 30 * 1e3 });
+            media.pause();
+            const current_handle = processor.getCurrentHandel();
+            const percent = parseInt(((_b = (_a2 = current_handle == null ? void 0 : current_handle.querySelector(".progress-num")) == null ? void 0 : _a2.textContent) == null ? void 0 : _b.split("%")[0]) || "");
+            const is_finish = !!(current_handle == null ? void 0 : current_handle.querySelector(".time_icofinish"));
+            if (is_finish || Number.isFinite(percent) && percent >= 100) {
+              const { next: next2 } = await new Promise((resolve) => {
+                const timeout = setTimeout(() => {
+                  modal2 == null ? void 0 : modal2.remove();
+                  resolve({ next: true });
+                }, 5 * 1e3);
+                const modal2 = lib.$modal.confirm({
+                  content: "当前视频已播放完毕，重新播放还是智能跳转下一节？",
+                  cancelButtonText: "重新播放",
+                  confirmButtonText: "自动跳转（5s）",
+                  onClose: () => resolve({ next: true }),
+                  onConfirm: () => resolve({ next: true }),
+                  onCancel() {
+                    clearTimeout(timeout);
+                    media.currentTime = 1;
+                    resolve({ next: false });
+                  }
+                });
+              });
+              if (next2) {
+                return;
+              }
+            }
+            await watch$1(
+              processor,
+              {
+                volume: this.cfg.volume,
+                playbackRate: this.cfg.playbackRate,
+                definition: this.cfg.definition,
+                targetVideoTime: Number.isFinite(percent) ? media.duration * ((percent - 1) / 100) : void 0
+              },
+              {
+                onreplay() {
+                  study2();
+                }
+              }
+            );
+          };
+          const loop = async () => {
             if (state$5.study.stop === false) {
-              const item = processor.getNext({ next: opts.next, restudy: this.cfg.restudy });
+              const item = processor.getNext({ restudy: this.cfg.restudy });
               if (item) {
-                const msg = "即将学习：" + processor.getChapterName(item);
-                lib.$message.info({ content: msg });
-                $console.log(msg);
-                await lib.$.sleep(3e3);
-                $render.moveToEdge();
-                if (remotePage) {
-                  if (type === "新共享课") {
-                    await remotePage.click(".title-box");
-                    await lib.$.sleep(200);
-                  }
-                  await remotePage.click(item);
-                  await lib.$.sleep(1e3);
-                  await remotePage.click(item);
-                  await lib.$.sleep(1e3);
-                } else {
-                  item.click();
-                }
-                if (type === "AI课程" && document.querySelector(".preview-warp .doc-box,.preview-warp .ppt-box")) {
-                  lib.$message.info({ content: "检测到PPT资源，即将跳过..." });
-                  await lib.$.sleep(2e3);
-                  study2({ next: true });
-                  return;
-                }
-                watch$1(
-                  processor,
-                  {
-                    reloadWhenError: this.cfg.reloadWhenError,
-                    volume: this.cfg.volume,
-                    playbackRate: this.cfg.playbackRate,
-                    definition: this.cfg.definition
-                  },
-                  {
-                    reload() {
-                      if (type === "共享课") {
-                        study2({ next: false });
-                      } else {
-                        location.reload();
-                      }
-                    },
-                    onended({ next: next2 }) {
-                      study2({ next: next2 });
+                try {
+                  $msgwc.info("即将学习：" + processor.getChapterName(item));
+                  await lib.$.sleep(3e3);
+                  $render.moveToEdge();
+                  if (remotePage) {
+                    if (type === "新共享课") {
+                      await remotePage.click(".title-box");
+                      await lib.$.sleep(200);
                     }
+                    await remotePage.click(item);
+                    await lib.$.sleep(1e3);
+                  } else {
+                    item.click();
                   }
-                );
+                  await study2();
+                  await loop();
+                } catch (e) {
+                  $msgwc.error(String(e));
+                }
               } else {
                 finishAlert();
               }
@@ -15267,7 +15825,11 @@ ${content}</tr>
               });
             }
           };
-          study2({ next: false });
+          setTimeout(() => {
+            study2().then(() => {
+              loop();
+            }).catch((err) => $msgwc.error(String(err)));
+          }, 3e3);
         }
       }),
       "gxk-work": new lib.Script({
@@ -15782,11 +16344,11 @@ ${content}</tr>
             if (typeof curr === "string") {
               this.cfg.playbackRate = parseFloat(curr);
             }
-            fixProcessBar();
+            fixProcessBar$1();
             processor.switchPlaybackRate(curr);
           });
           this.onConfigChange("definition", async (curr) => {
-            fixProcessBar();
+            fixProcessBar$1();
             processor.switchLine(curr);
           });
           const next2 = async () => {
@@ -15801,7 +16363,7 @@ ${content}</tr>
             }
             document.querySelectorAll(".el-collapse-item__wrap").forEach((e) => e.style.display = "");
             await lib.$.sleep(200);
-            const nextJob = processor.getNext({ next: true, restudy: this.cfg.restudy });
+            const nextJob = processor.getNext({ restudy: this.cfg.restudy });
             if (nextJob) {
               if (!this.cfg.skipStudyTimeWarnDialog && hasStudyTimeWarnDialog()) {
                 lib.$message.warn({
@@ -15883,21 +16445,21 @@ ${content}</tr>
                 if (document.querySelector(".video-play")) {
                   resolve();
                 } else {
-                  setTimeout(check, 3e3);
+                  setTimeout(check, 1e3);
                 }
               };
               check();
             });
           };
           await waitForLoad2();
-          await lib.$.sleep(3e3);
+          await lib.$.sleep(1e3);
           closeMasteryLevelDialog();
-          processor.hideDialog();
+          await processor.hideDialog();
           await processor.init();
           processor.handleTestDialog(processor.remotePage);
           setInterval(() => {
-            fixProcessBar();
-          }, 1e3);
+            fixProcessBar$1();
+          }, 200);
           lib.$message.success({ content: "即将开始自动学习！" });
           const reload = async (e) => {
             $console.error(e);
@@ -15930,6 +16492,8 @@ ${content}</tr>
           };
           const doWork = async () => {
             await waitForCaptcha();
+            await processor.waitForDialogClosed();
+            await processor.hideDialog();
             const set = async () => {
               try {
                 await lib.$.sleep(1e3);
@@ -15955,12 +16519,14 @@ ${content}</tr>
                 filter: (m) => m.src.length !== 0
               });
               media.pause();
-              fixProcessBar();
+              fixProcessBar$1();
             } catch (e) {
               reload(e);
               return;
             }
             await waitForCaptcha();
+            await processor.waitForDialogClosed();
+            await processor.hideDialog();
             const video = await set();
             if (!video) {
               return;
@@ -16031,11 +16597,11 @@ ${content}</tr>
             if (typeof curr === "string") {
               this.cfg.playbackRate = parseFloat(curr);
             }
-            fixProcessBar();
+            fixProcessBar$1();
             processor.switchPlaybackRate(curr);
           });
           this.onConfigChange("definition", async (curr) => {
-            fixProcessBar();
+            fixProcessBar$1();
             processor.switchLine(curr);
           });
           const getChapterName = () => {
@@ -16043,7 +16609,7 @@ ${content}</tr>
             return ((_b = (_a = document.querySelector(".active-file")) == null ? void 0 : _a.textContent) == null ? void 0 : _b.trim()) || "未知章节";
           };
           const next2 = async () => {
-            const nextJob = processor.getNext({ next: true, restudy: this.cfg.restudy });
+            const nextJob = processor.getNext({ restudy: this.cfg.restudy });
             if (nextJob) {
               nextJob.click();
               await lib.$.sleep(3e3);
@@ -16067,7 +16633,7 @@ ${content}</tr>
           await waitForLoad2();
           await lib.$.sleep(3e3);
           setInterval(() => {
-            fixProcessBar();
+            fixProcessBar$1();
           }, 1e3);
           lib.$message.success({ content: "即将开始自动学习！" });
           const reload = async (e) => {
@@ -16133,7 +16699,7 @@ ${content}</tr>
                 filter: (m) => m.src.length !== 0
               });
               media.pause();
-              fixProcessBar();
+              fixProcessBar$1();
             } catch (e) {
               reload(e);
               return;
@@ -16210,7 +16776,7 @@ ${content}</tr>
             var _a;
             (_a = document.querySelector(".drawer-panel")) == null ? void 0 : _a.classList.add("active");
             await lib.$.sleep(1e3);
-            const nextJob = processor.getNext({ next: true, restudy: this.cfg.restudy });
+            const nextJob = processor.getNext({ restudy: this.cfg.restudy });
             if (nextJob) {
               nextJob.scrollIntoView({ behavior: "smooth", block: "center" });
               await lib.$.sleep(1e3);
@@ -16365,22 +16931,22 @@ ${content}</tr>
                 switchLine() {
                 },
                 switchPlaybackRate() {
+                },
+                async waitForDialogClosed() {
                 }
               },
               { ...ZHSProject.scripts.hike_v2.cfg, playbackRate: 1 },
               {
-                reload() {
-                  location.reload();
-                },
                 onplay() {
                   lib.$store.set("hikev2_polymas_video_duration", media.duration.toString());
                 },
-                onended() {
-                  lib.$store.set("hikev2_polymas_video", "end");
-                  lib.$store.set("hikev2_polymas_video_duration", "");
+                onreplay() {
+                  location.reload();
                 }
               }
-            );
+            ).catch((e) => $msgwc.error(String(e)));
+            lib.$store.set("hikev2_polymas_video", "end");
+            lib.$store.set("hikev2_polymas_video_duration", "");
           }).catch((e) => {
             lib.$store.set("hike_polymas_video", "end");
           });
@@ -16473,96 +17039,60 @@ ${content}</tr>
       })
     }
   });
-  async function watch$1(processor, options, actions) {
-    const reload = async (e) => {
-      var _a;
-      $console.error(e);
-      if (options.reloadWhenError) {
-        const msg = "视频加载失败，即将刷新页面。";
-        const reload_count = await lib.$store.getTab("reload-count");
-        if (reload_count && reload_count > 3) {
-          const msg2 = "视频加载失败导致重新加载页面次数超过3次，请尝试关闭页面重新打开，或者检查网络连接！";
-          await lib.$store.setTab("reload-count", 0);
-          lib.$message.error({ content: msg2, duration: 0 });
-          $console.log(msg2);
-          CommonProject.scripts.settings.methods.notificationBySetting(msg2, {
-            duration: 0,
-            extraTitle: "知道智慧树学习脚本"
-          });
+  function watch$1(processor, options, actions) {
+    return new Promise((resolve) => {
+      (async () => {
+        lib.$message.info("开始播放");
+        let media;
+        try {
+          media = await waitForMedia({ timeout: 10 * 1e3 });
+          await lib.$.sleep(1e3);
+          fixProcessBar$1();
+          await processor.switchLine(options.definition || "line1bq");
+          await lib.$.sleep(1e3);
+          fixProcessBar$1();
+          await processor.switchPlaybackRate(options.playbackRate);
+          await lib.$.sleep(1e3);
+          media = await waitForMedia({ timeout: 30 * 1e3 });
+          await lib.$.sleep(1e3);
+          state$5.study.currentMedia = media;
+          media.volume = options.volume;
+          media.currentTime = options.targetVideoTime || 0;
+        } catch (e) {
+          $msgwc.error("视频加载失败，即将跳过：" + String(e));
+          resolve();
           return;
         }
-        await lib.$store.setTab("reload-count", (reload_count != null ? reload_count : 0) + 1);
-        lib.$message.error(msg);
-        $console.log(msg);
-        setTimeout(() => {
-          actions.reload();
-        }, 5e3);
-      } else {
-        const msg = "视频加载失败，即将跳过。";
-        lib.$message.error(msg);
-        $console.log(msg);
-        (_a = actions.onended) == null ? void 0 : _a.call(actions, { next: true });
-      }
-    };
-    const set = async () => {
-      try {
-        await lib.$.sleep(1e3);
-        fixProcessBar();
-        await processor.switchLine(options.definition || "line1bq");
-        await lib.$.sleep(1e3);
-        fixProcessBar();
-        await processor.switchPlaybackRate(options.playbackRate);
-        await lib.$.sleep(1e3);
-        const media = await waitForMedia({ timeout: 10 * 1e3 });
-        await lib.$.sleep(1e3);
-        state$5.study.currentMedia = media;
-        if (media) {
-          media.currentTime = 1;
-          media.volume = options.volume;
+        if (!media) {
+          $msgwc.error("视频加载失败，即将跳过");
+          resolve();
+          return;
         }
-        return state$5.study.currentMedia;
-      } catch (e) {
-        return await reload(e);
-      }
-    };
-    lib.$message.info("开始播放");
-    try {
-      const media = await waitForMedia({ timeout: 10 * 1e3 });
-      media.volume = options.volume;
-      media.pause();
-      fixProcessBar();
-    } catch (e) {
-      return await reload(e);
-    }
-    await lib.$.sleep(1e3);
-    const video = await set();
-    if (!video) {
-      return await reload("视频加载失败");
-    }
-    const videoCheckInterval = setInterval(async () => {
-      var _a;
-      if ((video == null ? void 0 : video.isConnected) === false) {
-        clearInterval(videoCheckInterval);
-        lib.$message.info({ content: "检测到视频切换中..." });
-        (_a = actions.onended) == null ? void 0 : _a.call(actions, { next: false });
-      }
-    }, 3e3);
-    playMedia(() => video == null ? void 0 : video.play()).then(() => {
-      var _a;
-      (_a = actions.onplay) == null ? void 0 : _a.call(actions);
+        const videoCheckInterval = setInterval(async () => {
+          var _a;
+          if ((media == null ? void 0 : media.isConnected) === false) {
+            clearInterval(videoCheckInterval);
+            lib.$message.info({ content: "检测到视频切换中..." });
+            (_a = actions.onreplay) == null ? void 0 : _a.call(actions);
+          }
+        }, 3e3);
+        playMedia(() => media == null ? void 0 : media.play()).then(() => {
+          var _a;
+          (_a = actions.onplay) == null ? void 0 : _a.call(actions);
+        });
+        media.onpause = async () => {
+          if (!(media == null ? void 0 : media.ended) && state$5.study.stop === false) {
+            await waitForCaptcha();
+            await lib.$.sleep(1e3);
+            media == null ? void 0 : media.play();
+          }
+        };
+        media.onended = () => {
+          clearInterval(videoCheckInterval);
+          resolve();
+        };
+      })();
     });
-    video.onpause = async () => {
-      if (!(video == null ? void 0 : video.ended) && state$5.study.stop === false) {
-        await waitForCaptcha();
-        await lib.$.sleep(1e3);
-        video == null ? void 0 : video.play();
-      }
-    };
-    video.onended = () => {
-      var _a;
-      clearInterval(videoCheckInterval);
-      (_a = actions.onended) == null ? void 0 : _a.call(actions, { next: true });
-    };
   }
   async function watchXnk(options, onended) {
     const media = await waitForMedia();
@@ -17386,45 +17916,23 @@ ${content}</tr>
       });
     }
   }
-  const MIN_VIEWPORT_WIDTH = 1280;
-  const MIN_VIEWPORT_HEIGHT = 720;
-  function ensureWideViewport() {
+  function adjustViewportScale() {
+    const MIN_VIEWPORT_WIDTH = 1280;
+    const MIN_VIEWPORT_HEIGHT = 720;
     const { innerWidth: width, innerHeight: height } = window;
-    if (width >= MIN_VIEWPORT_WIDTH && height >= MIN_VIEWPORT_HEIGHT) {
-      return;
-    }
-    lib.$modal.confirm({
-      title: "界面分辨率提示",
-      content: lib.h("div", {}, [
-        "当前界面分辨率过小，可能影响学习、播放等自动点击功能，点击确定自动调整界面尺寸。",
-        lib.h("div", { style: { fontSize: "12px", color: "#999", marginTop: "8px" } }, "如需恢复请刷新界面")
-      ]),
-      confirmButtonText: "确定",
-      cancelButtonText: "暂不调整",
-      onConfirm: () => {
-        adjustViewportScale(width, height);
-      }
-    });
-  }
-  function adjustViewportScale(width, height) {
     const scale = Math.min(1, Math.min(width / MIN_VIEWPORT_WIDTH, height / MIN_VIEWPORT_HEIGHT));
     if (scale >= 1) {
       return;
     }
-    const styleId = "ocs-viewport-scale-style";
-    let style = document.getElementById(styleId);
-    if (style === null) {
-      style = document.createElement("style");
-      style.id = styleId;
-      document.head.append(style);
-    }
+    const style = document.createElement("style");
+    document.head.append(style);
     style.innerText = `html { zoom: ${scale}; }`;
     lib.$message.success({
       duration: 5,
       content: `已自动调整缩放至 ${Math.round(scale * 100)}%，以满足 1280x720 最小分辨率要求`
     });
   }
-  function fixProcessBar() {
+  function fixProcessBar$1() {
     const bar = document.querySelector(".controlsBar");
     if (bar) {
       bar.style.display = "block";
@@ -18185,6 +18693,11 @@ self.onmessage = function (e) {
       hacked: false,
       answererWrapperUnsetMessage: void 0,
       playbackRateWarningListenerId: 0
+    },
+    jfk: {
+      current_win: null,
+      retry_open: void 0,
+      auto_next_pending: false
     }
   };
   const CXProject = lib.Project.create({
@@ -18410,6 +18923,17 @@ self.onmessage = function (e) {
             label: "链接任务自动完成",
             attrs: { type: "checkbox", title: "开启：链接任务自动完成" },
             defaultValue: true
+          },
+          jobSearchTimeOut: {
+            elementClassName: "config-details",
+            showIf: "cx.new.study.enables",
+            label: "任务加载等待时长",
+            attrs: {
+              type: "number",
+              title: "（单位：秒）， 不填写默认智能判断、如果网络较慢可自定义等待时长，例如30s/60s",
+              placeholder: "根据任务数量智能判断"
+            },
+            defaultValue: void 0
           }
         },
         onrender({ panel }) {
@@ -18749,6 +19273,10 @@ self.onmessage = function (e) {
             window.location.replace(decodeURIComponent(params.toString()));
             return;
           }
+          if (CXProject.scripts.jfk.methods.isJFK(location.href)) {
+            CXProject.scripts.jfk.cfg.study_status = "studying";
+            return;
+          }
           if (CXProject.scripts.study.cfg.autoJumpToUnFinishJob) {
             chapters = chapters.filter((chapter) => chapter.unFinishCount !== 0);
             if (chapters.length === 0) {
@@ -18782,17 +19310,268 @@ self.onmessage = function (e) {
           await ensureCxFontDecrypted();
         }
       }),
-      jfkGuide: new lib.Script({
-        name: "💡 积分课使用提示",
-        matches: [["积分课页面", "/plaza"]],
-        namespace: "cx.jfk.guide",
+      jfk: new lib.Script({
+        name: "🖥️ 积分课自动学习",
+        matches: [
+          ["积分课页面", "/plaza"],
+          ["已完成的积分课界面", "nodedetailcontroller/visitnodedetail"]
+        ],
+        namespace: "cx.jfk.study",
         configs: {
           notes: {
-            defaultValue: createSteps(["进入课程", "开启复习模式，并关闭自动下一章", "课程完成后手动切换"]).outerHTML + lib.$ui.notes(["⚠️ 如果由脚本进行自动跳转会出现乱跳转的可能，请手动切换课程。"]).outerHTML
-          }
+            defaultValue: lib.$ui.notes([
+              "点击下列任意积分课程，开始自动学习",
+              ["可切换到 “首页推荐” 和 “全部界面” 两个", "界面执行自动学习功能"]
+            ]).outerHTML
+          },
+          mode: {
+            label: "学习模式",
+            tag: "select",
+            options: [
+              ["next", "顺序学习"],
+              ["job", "只学必学"]
+            ],
+            defaultValue: "next"
+          },
+          jfk_course_records: {
+            defaultValue: []
+          },
+          study_index: { defaultValue: 0 },
+          study_status: { defaultValue: "pending" }
         },
-        oncomplete(...args) {
+        methods() {
+          const getCourseList = () => {
+            return Array.from(document.querySelectorAll("#recommend-knowledge li.list"));
+          };
+          const getCourseName = (element) => {
+            var _a;
+            return ((_a = element == null ? void 0 : element.querySelector(".book-name")) == null ? void 0 : _a.textContent) || "未知课程";
+          };
+          const gotoCourse = (element) => {
+            var _a;
+            return (_a = element == null ? void 0 : element.querySelector(".book-name")) == null ? void 0 : _a.click();
+          };
+          return {
+            isJFK: (url) => {
+              const search = new URL(url).searchParams;
+              const courseId = search.get("courseId") || search.get("courseid") || "";
+              return !!courseId && this.cfg.jfk_course_records.includes(courseId.toString());
+            },
+            getCourseList,
+            getCourseName,
+            gotoCourse,
+            getCurrentCourseName: () => this.methods.getCourseName(this.methods.getCourseList().at(this.cfg.study_index)),
+            renderCurrentJobName: async () => {
+              var _a;
+              await waitForElement(() => getCourseList()[0]);
+              const curr = getCourseList().at(this.cfg.study_index);
+              const blocked = !!state$4.jfk.retry_open && !state$4.jfk.current_win;
+              (_a = this.panel) == null ? void 0 : _a.body.replaceChildren(
+                lib.h("div", { className: "card" }, [
+                  lib.h("hr"),
+                  state$4.jfk.current_win ? lib.h("span", { innerHTML: loadingSpinSvg }) : "",
+                  (state$4.jfk.current_win ? "正在学习" : "上次在学") + "：",
+                  lib.h("br"),
+                  getCourseName(curr),
+                  ...state$4.jfk.current_win ? [
+                    lib.$ui.button("关闭", {
+                      style: { marginLeft: "12px" },
+                      onclick: () => {
+                        var _a2;
+                        (_a2 = state$4.jfk.current_win) == null ? void 0 : _a2.close();
+                        lib.$modal.alert({
+                          title: "提示",
+                          content: "学习窗口已关闭，脚本将无法继续自动学习。如需恢复自动学习，请刷新页面后重新运行。"
+                        });
+                      }
+                    })
+                  ] : [
+                    ...blocked ? [
+                      lib.h("div", {
+                        style: { color: "#e6a23c", margin: "4px 0px" },
+                        innerText: "⚠️ 学习窗口被浏览器拦截"
+                      })
+                    ] : [],
+                    blocked ? lib.$ui.button("重新打开", {
+                      style: { marginLeft: "12px" },
+                      onclick: () => {
+                        var _a2, _b;
+                        return (_b = (_a2 = state$4.jfk).retry_open) == null ? void 0 : _b.call(_a2);
+                      }
+                    }) : state$4.jfk.auto_next_pending ? lib.h("div", {
+                      style: {
+                        margin: "8px 0px",
+                        padding: "4px",
+                        borderRadius: "4px",
+                        backgroundColor: "#ecf5ff",
+                        color: "#409eff",
+                        fontSize: "12px"
+                      },
+                      innerText: "⏳ 3S 后即将开始自动学习，无需手动操作"
+                    }) : lib.h("div", {
+                      style: {
+                        margin: "8px 0px",
+                        padding: "4px",
+                        color: "#909399",
+                        fontSize: "12px"
+                      },
+                      innerText: "自动学习未在运行，刷新页面可重新开始"
+                    })
+                  ]
+                ])
+              );
+            }
+          };
+        },
+        async onrender() {
+          if (location.href.includes("nodedetailcontroller/visitnodedetail")) {
+            return;
+          }
+          this.methods.renderCurrentJobName();
+        },
+        async oncomplete() {
+          if (location.href.includes("nodedetailcontroller/visitnodedetail")) {
+            CXProject.scripts.jfk.cfg.study_status = "daily_finish";
+            return;
+          }
           BackgroundProject.scripts.render.methods.pin(this);
+          const courseId = new URL(location.href).searchParams.get("courseId");
+          if (courseId) {
+            this.cfg.jfk_course_records.push(courseId);
+            this.cfg.jfk_course_records = Array.from(new Set(this.cfg.jfk_course_records));
+          }
+          this.cfg.study_status = "pending";
+          const _open = lib.$gm.unsafeWindow.open;
+          const opener = (...args) => Reflect.apply(_open, lib.$gm.unsafeWindow, args);
+          let blocked_args;
+          const retryOpen = () => {
+            if (!blocked_args) {
+              return;
+            }
+            const win = retryOpenWindow({ openArgs: blocked_args, opener });
+            if (win) {
+              blocked_args = void 0;
+              state$4.jfk.retry_open = void 0;
+              state$4.jfk.current_win = win;
+            }
+            this.methods.renderCurrentJobName();
+          };
+          const showBlockedModal = () => {
+            if (!blocked_args) {
+              return;
+            }
+            showPopupBlockedGuide({
+              openArgs: blocked_args,
+              opener,
+              siteName: "chaoxing.com",
+              confirmText: "重新打开",
+              cancelText: "取消自动学习"
+            }).then((result) => {
+              if (result.action === "retry-success") {
+                blocked_args = void 0;
+                state$4.jfk.retry_open = void 0;
+                state$4.jfk.current_win = result.win;
+              } else {
+                $msgwc.warn("已取消自动学习，可手动点击课程继续。");
+              }
+              this.methods.renderCurrentJobName();
+            });
+          };
+          lib.$gm.unsafeWindow.open = (...args) => {
+            if (["/nodedetailcontroller/visitnodedetail?knowledgeId=", "/mycourse/studentstudy", "/mycourse/transfer"].some(
+              (url) => String(args[0]).includes(url)
+            ) === false) {
+              return opener(...args);
+            }
+            if (["/nodedetailcontroller/visitnodedetail?knowledgeId="].some((url) => String(args[0]).includes(url))) {
+              return opener(...args);
+            }
+            this.cfg.study_status = "pending";
+            const win = opener(...args);
+            if (isPopupBlocked(win)) {
+              blocked_args = args;
+              state$4.jfk.current_win = null;
+              state$4.jfk.retry_open = retryOpen;
+              showBlockedModal();
+            } else {
+              blocked_args = void 0;
+              state$4.jfk.retry_open = void 0;
+              state$4.jfk.current_win = win;
+            }
+            this.methods.renderCurrentJobName();
+            return win;
+          };
+          setInterval(() => {
+            const win = state$4.jfk.current_win;
+            if (!win) {
+              return;
+            }
+            let closed = false;
+            try {
+              closed = win.closed;
+            } catch {
+              closed = true;
+            }
+            if (closed) {
+              state$4.jfk.current_win = null;
+              this.methods.renderCurrentJobName();
+            }
+          }, 300);
+          await waitForElement(() => this.methods.getCourseList()[0]);
+          const goNext = () => {
+            var _a;
+            const list2 = this.methods.getCourseList();
+            const next2 = list2.find((item, i) => i > this.cfg.study_index && !item.querySelector(".finished"));
+            (_a = state$4.jfk.current_win) == null ? void 0 : _a.close();
+            this.methods.gotoCourse(next2);
+            return next2;
+          };
+          const scheduleNext = (opts = {}) => {
+            if (state$4.jfk.auto_next_pending) {
+              return;
+            }
+            state$4.jfk.auto_next_pending = true;
+            this.methods.renderCurrentJobName();
+            setTimeout(() => {
+              state$4.jfk.auto_next_pending = false;
+              if (this.cfg.study_status === "studying" || !opts.replaceCurrent && state$4.jfk.current_win) {
+                this.methods.renderCurrentJobName();
+                return;
+              }
+              const list2 = this.methods.getCourseList();
+              const next2 = list2.find((item, i) => i > this.cfg.study_index && !item.querySelector(".finished"));
+              if (next2) {
+                $msgwc.info("自动学习下一个积分课程：" + this.methods.getCourseName(next2));
+                goNext();
+              } else {
+                this.methods.renderCurrentJobName();
+              }
+            }, 3e3);
+          };
+          this.onConfigChange("study_status", (cur) => {
+            if (cur === "daily_finish") {
+              $msgwc.success({ content: "当日学习积分已满，请改日再进行学习。", duration: 0 });
+              lib.$modal.alert({ content: "✅ 当日学习积分已满，请改日再进行学习。", maskCloseable: false });
+              this.cfg.study_status = "pending";
+            } else if (cur === "finish") {
+              $msgwc.success("积分课已完成：" + this.methods.getCurrentCourseName());
+              this.cfg.study_status = "pending";
+              $msgwc.info("三秒后将自动学习下一个积分课程");
+              scheduleNext({ replaceCurrent: true });
+            } else if (cur === "studying") {
+              $msgwc.info("正在学习积分课：" + this.methods.getCurrentCourseName());
+            }
+          });
+          scheduleNext();
+          const list = this.methods.getCourseList();
+          for (let index = 0; index < list.length; index++) {
+            const element = list[index];
+            const i = index;
+            element.addEventListener("click", () => {
+              this.cfg.study_index = i;
+              console.log(element);
+            });
+          }
         }
       })
     }
@@ -19293,9 +20072,12 @@ self.onmessage = function (e) {
     let searching = true;
     let attachmentCount = ((_a = lib.$gm.unsafeWindow.attachments) == null ? void 0 : _a.length) || 0;
     const wait_timeout = 3 + attachmentCount * 2;
-    setTimeout(() => {
-      searching = false;
-    }, Math.min(wait_timeout, 10) * 1e3);
+    setTimeout(
+      () => {
+        searching = false;
+      },
+      opts.jobSearchTimeOut ? parseInt(opts.jobSearchTimeOut.toFixed(0)) * 1e3 : Math.min(wait_timeout, 10) * 1e3
+    );
     const runJobs = async () => {
       const job = searchJob(opts, searchedJobs);
       if (job && job.func) {
@@ -19317,8 +20099,12 @@ self.onmessage = function (e) {
     };
     await runJobs();
     top$1._preChapterId = "";
+    if (CXAnalyses.isInFinalTab() && CXProject.scripts.jfk.methods.isJFK(location.href)) {
+      CXProject.scripts.jfk.cfg.study_status = "finish";
+      return;
+    }
     if (CXProject.scripts.study.cfg.mode === "manually") {
-      const msg2 = "页面任务点已完成，自动跳转已关闭，请手动跳转。";
+      const msg2 = "页面任务点已完成，自动跳转功能已在设置关闭，请手动切换下一页。";
       lib.$message.warn({ content: msg2, duration: 0 });
       $console.warn(msg2);
       return;
@@ -19473,9 +20259,7 @@ self.onmessage = function (e) {
             } else {
               const status = win.document.querySelector(".testTit_status");
               if (status == null ? void 0 : status.classList.contains("testTit_status_complete")) {
-                const msg = `章节测试已完成 : ` + jobName;
-                lib.$message.success({ content: msg });
-                $console.log(msg);
+                $msgwc.success(`章节测试已完成 : ` + jobName);
               } else {
                 if (work_type === "job" || work_type === "not-job" && CommonProject.scripts.settings.cfg["work-when-no-job"]) {
                   const workOptions = CommonProject.scripts.settings.methods.getWorkOptions();
@@ -19483,15 +20267,15 @@ self.onmessage = function (e) {
                     answerWrapperEmptyWarning(0);
                   } else {
                     func = () => {
-                      $console.log(`开始答题 : ` + jobName);
+                      $msgwc.info(`开始答题 : ` + jobName);
                       return JobRunner.chapter(root2, workOptions);
                     };
                   }
                 }
                 if (work_type === "not-job" && CommonProject.scripts.settings.cfg["work-when-no-job"] === false) {
-                  const msg = `当前作业 ${jobName} 不是任务点，但待完成，如需开启自动答题请前往：通用-全局设置，开启强制答题。`;
-                  lib.$message.warn({ content: msg });
-                  $console.warn(msg);
+                  $msgwc.warn(
+                    `当前作业 ${jobName} 不是任务点，但待完成，如需开启自动答题请前往：通用-全局设置，开启强制答题。`
+                  );
                 }
               }
             }
@@ -19934,7 +20718,7 @@ self.onmessage = function (e) {
   // 且元素自身盒子大于 10x10。
   // 版本探针：DOM 属性对页面与远程调试（CDP）都可见，用来确认「页面上跑着的确实是这一版脚本」，
   // 免得只能靠「存储里是新版」这种间接证据去猜。
-  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.5.2"); } catch (e) {}
+  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.1"); } catch (e) {}
   function isFacePopupShown(el) {
     if (!el || el.nodeType !== 1) return false;
     const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
@@ -20039,10 +20823,6 @@ self.onmessage = function (e) {
       playbackRateWarningListenerId: 0,
       courseLengthListenerId: 0
     }
-  };
-  const $msg_and_log$1 = (type, msg) => {
-    lib.$message[type](msg);
-    $console[type](msg);
   };
   const _StudyLock = class {
     constructor() {
@@ -20202,24 +20982,14 @@ self.onmessage = function (e) {
         configs: {
           notes: {
             defaultValue: lib.$ui.notes([
+              "⚠️ 当前暂时不支持倍速播放",
+              "⚠️ 如果显示检测到脚本或者违规，请调低倍速为1倍",
               "如果视频无法播放，可以手动点击其他任务跳过视频。",
-              "经过测试视频倍速最多二倍，否则会判定无效。",
               "手动进入作业页面才能使用自动答题。"
             ]).outerHTML
           },
-          playbackRate: playbackRate$2,
           volume,
           restudy,
-          showScrollBar: {
-            label: "显示右侧滚动条",
-            attrs: { type: "checkbox" },
-            defaultValue: true
-          },
-          expandAll: {
-            label: "展开所有章节",
-            attrs: { type: "checkbox" },
-            defaultValue: true
-          },
           switchPeriod: {
             label: "下一章节切换间隔（秒）",
             defaultValue: 10,
@@ -20231,49 +21001,40 @@ self.onmessage = function (e) {
             }
           }
         },
-        onrender() {
-          this.offConfigChange(state$3.study.playbackRateWarningListenerId);
-          state$3.study.playbackRateWarningListenerId = this.onConfigChange("playbackRate", (playbackRate2) => {
-            if (playbackRate2 > 4) {
-              lib.$modal.alert({
-                title: "⚠️高倍速警告",
-                content: lib.$ui.notes(["高倍速可能导致视频无法完成！"])
-              });
-            }
-          }) || 0;
-        },
         async oncomplete() {
           var _a;
           BackgroundProject.scripts.render.methods.pin(this);
           await $.sleep(3e3);
           this.onConfigChange("volume", (v) => state$3.study.currentMedia && (state$3.study.currentMedia.volume = v));
-          this.onConfigChange(
-            "playbackRate",
-            (r) => state$3.study.currentMedia && (state$3.study.currentMedia.playbackRate = parseFloat(r.toString()))
-          );
+          await waitForElement(() => {
+            var _a2;
+            const mainContentWin2 = (_a2 = lib.$el("#mainContent")) == null ? void 0 : _a2.contentWindow;
+            return mainContentWin2.document.querySelector(".s_sectionlist");
+          });
           const mainContentWin = (_a = lib.$el("#mainContent")) == null ? void 0 : _a.contentWindow;
-          if (mainContentWin) {
-            lib.$modal.confirm({
-              content: lib.h("div", [
-                "是否开始自动学习当前章节？",
-                lib.h("br"),
-                "你也可以选择任意的章节进行点击，脚本会自动学习，并一直往下寻找章节。"
-              ]),
-              cancelButtonText: "我想手动选择章节",
-              confirmButtonText: "开始学习",
-              async onConfirm() {
-                study2(StudyLock.getLock());
-                scrollToJob();
-              }
-            });
+          if (!mainContentWin) {
+            return $msgwc.error("无法找到学习界面，请刷新重试。");
           }
-          if (this.cfg.showScrollBar) {
-            const bar = lib.$el(".dumascroll_area", mainContentWin.document);
-            bar && (bar.style.overflow = "auto");
-          }
-          if (this.cfg.expandAll) {
-            lib.$$el(".s_sectionlist,.s_sectionwrap", mainContentWin.document).forEach((el) => el.style.display = "block");
-          }
+          lib.$modal.confirm({
+            content: lib.h("div", [
+              "是否开始自动学习当前章节？",
+              lib.h("br"),
+              "你也可以选择任意的章节进行点击，脚本会自动学习，并一直往下寻找章节。"
+            ]),
+            cancelButtonText: "我想手动选择章节",
+            confirmButtonText: "开始学习",
+            maskCloseable: false,
+            async onConfirm() {
+              study2(StudyLock.getLock());
+              scrollToJob();
+            }
+          });
+          const bar = lib.$el(".dumascroll_area", mainContentWin.document);
+          bar && (bar.style.overflow = "auto");
+          setInterval(async () => {
+            fixProcessBar(mainContentWin.document);
+          }, 3e3);
+          lib.$$el(".s_sectionlist,.s_sectionwrap", mainContentWin.document).forEach((el) => el.style.display = "block");
           for (const job of lib.$$el(".s_point[itemtype]", mainContentWin.document)) {
             job.addEventListener("click", (e) => {
               const lock = StudyLock.getLock();
@@ -20307,7 +21068,6 @@ self.onmessage = function (e) {
                 try {
                   const media = await waitForMedia({ root: doc });
                   state$3.study.currentMedia = media;
-                  media.playbackRate = parseFloat(this.cfg.playbackRate.toString());
                   media.volume = this.cfg.volume;
                   media.currentTime = 0;
                   await new Promise((resolve, reject) => {
@@ -20333,13 +21093,14 @@ self.onmessage = function (e) {
                     }
                   });
                 } catch (err) {
-                  lib.$message.error(String(err));
+                  $msgwc.error(String(err));
+                  $msgwc.error({ content: "视频播放失败请刷新界面重试！", duration: 0 });
                 }
               } else if (iframe.src.includes("content_doc.action")) {
                 await $.sleep(5e3);
               }
             }
-            $console.log(this.cfg.switchPeriod + " 秒后切换下一章节。");
+            $msgwc.info(this.cfg.switchPeriod + " 秒后切换下一章节。");
             await $.sleep(this.cfg.switchPeriod * 1e3);
             if (studyLock.canStudy()) {
               let nextEl;
@@ -20520,7 +21281,7 @@ self.onmessage = function (e) {
           await closeStudyContinueDialog();
           await waitForLoad2();
           await $.sleep(3e3);
-          $msg_and_log$1("info", "即将打开全部章节列表，请稍等");
+          $msgwc.info("即将打开全部章节列表，请稍等");
           const openAllChapter = async () => {
             var _a;
             const model = lib.$modal.simple({
@@ -20574,7 +21335,7 @@ self.onmessage = function (e) {
           });
           const study2 = async (id) => {
             var _a;
-            $msg_and_log$1("info", "即将开始学习：" + (((_a = lib.$el(".contentBox")) == null ? void 0 : _a.__vue__.nrdata.name) || "未知任务点"));
+            $msgwc.info("即将开始学习：" + (((_a = lib.$el(".contentBox")) == null ? void 0 : _a.__vue__.nrdata.name) || "未知任务点"));
             await $.sleep(3e3);
             await (async () => {
               var _a2;
@@ -20582,15 +21343,15 @@ self.onmessage = function (e) {
               active == null ? void 0 : active.focus();
               active == null ? void 0 : active.scrollIntoView({ behavior: "smooth", block: "center" });
               if ((active == null ? void 0 : active.querySelector("i.wc")) && !this.cfg.restudy) {
-                return $msg_and_log$1("info", "当前任务已完成，即将跳过");
+                return $msgwc.info("当前任务已完成，即将跳过");
               }
               const vue = (_a2 = lib.$el(".FilePreview")) == null ? void 0 : _a2.__vue__;
               const img = lib.$el(".ql-editor");
               const work2 = lib.$el(".shiti");
               if (work2) {
-                return $msg_and_log$1("warn", "检测到当前为作业任务，请完成课程后手动进入自动答题。");
+                return $msgwc.warn("检测到当前为作业任务，请完成课程后手动进入自动答题。");
               } else if (img) {
-                return $msg_and_log$1("warn", "检测到当前为图片任务，即将跳过");
+                return $msgwc.warn("检测到当前为图片任务，即将跳过");
               } else {
                 if (!vue) {
                   return lib.$message.error({ content: "获取课程数据失败，或者未知任务点，即将跳过" });
@@ -20614,7 +21375,7 @@ self.onmessage = function (e) {
                     return;
                   await $.sleep(1e3);
                 } else {
-                  $msg_and_log$1("warn", "未知的任务点，即将跳过");
+                  $msgwc.warn("未知的任务点，即将跳过");
                 }
               }
             })();
@@ -20622,9 +21383,9 @@ self.onmessage = function (e) {
               return;
             const next2 = getNext();
             if (!next2) {
-              return $msg_and_log$1("warn", "没有找到下一章节！");
+              return $msgwc.warn("没有找到下一章节！");
             }
-            $msg_and_log$1("info", "即将进入下一章节");
+            $msgwc.info("即将进入下一章节");
             await $.sleep(3e3);
             if (id !== study_id)
               return;
@@ -20972,6 +21733,13 @@ self.onmessage = function (e) {
       }, 60 * 1e3);
     });
   }
+  function fixProcessBar(dom2) {
+    const iframe = lib.$el("iframe", dom2);
+    const win = iframe == null ? void 0 : iframe.contentWindow;
+    const player = win == null ? void 0 : win.document.querySelector("#screen_player");
+    if (player)
+      player.style.display = "block";
+  }
   const state$2 = {
     studying: false,
     studyingId: "",
@@ -21157,6 +21925,7 @@ self.onmessage = function (e) {
                 }
               }
               const courseInfo = ZJYProject.scripts.study.cfg.courseList.find((i) => i.id === id);
+              console.log("CourseInfo: ", courseInfo);
               if (!courseInfo) {
                 const btn = lib.h("button", { className: "base-style-button" }, "修复数据");
                 btn.onclick = async () => {
@@ -21189,7 +21958,7 @@ self.onmessage = function (e) {
               $console.info(msg);
               if (["ppt", "doc", "pptx", "docx", "pdf", "txt", "ppt文档", "xls", "xlsx"].some((i) => courseType === i)) {
                 await watchFile(this.cfg.pptReadPeriod);
-              } else if (["video", "audio", "mp4", "mp3", "flv", "wav", "视频"].some((i) => courseType === i)) {
+              } else if (["video", "audio", "mp4", "mp3", "flv", "wav", "视频", "知识点讲解"].some((i) => courseType === i)) {
                 const text2 = ((_a = lib.$el(".guide")) == null ? void 0 : _a.textContent) || "";
                 msg = `任务点 ${courseInfo.name}，不支持播放。`;
                 if (text2.includes("很抱歉，您的浏览器不支持播放此类文件") || text2.includes("此视频暂无法播放")) {
@@ -21599,10 +22368,6 @@ self.onmessage = function (e) {
     discussionStrategy,
     enableChapterTest
   };
-  const $msg_and_log = (type, msg) => {
-    lib.$message[type](msg);
-    $console[type](msg);
-  };
   const state$1 = {
     currentMedia: void 0,
     currentUrlHash: "",
@@ -21728,7 +22493,7 @@ self.onmessage = function (e) {
                   const question = document.querySelector(".u-questionItem");
                   const media = document.querySelector("video,audio");
                   if (question && media) {
-                    $msg_and_log("info", "检测到视频弹窗测验，开始答题");
+                    $msgwc.info("检测到视频弹窗测验，开始答题");
                     await new Promise((resolve) => {
                       ICourseProject.scripts.work.methods.start("chapter-test", canRun, (worker) => {
                         console.log("worker", worker);
@@ -21739,7 +22504,7 @@ self.onmessage = function (e) {
                     });
                     await $.sleep(1e3);
                     await remotePage.click(".j-unitctBox .u-btn-default.j-continue");
-                    $msg_and_log("info", "测验完成");
+                    $msgwc.info("测验完成");
                   }
                   handleVideoTest();
                 }, 3e3);
@@ -21750,21 +22515,21 @@ self.onmessage = function (e) {
                 const lessonName = (_a = document.querySelector(".j-lesson .j-up")) == null ? void 0 : _a.textContent;
                 const currentUnitItem = document.querySelector(".j-unitslist  li.current");
                 const unitName = (_b = currentUnitItem == null ? void 0 : currentUnitItem.querySelector(".unit-name")) == null ? void 0 : _b.textContent;
-                $msg_and_log("info", `正在学习：${lessonName || ""} - ${unitName || ""}`);
+                $msgwc.info(`正在学习：${lessonName || ""} - ${unitName || ""}`);
                 const isJob = (iconName) => currentUnitItem == null ? void 0 : currentUnitItem.querySelector(`[class*=${iconName}]`);
                 let hasJob = true;
                 if (isJob("u-icon-video")) {
                   await waitForElement("video, audio");
                   await watchMedia(this.cfg.playbackRate, this.cfg.volume);
-                  $msg_and_log("info", "视频学习完成");
+                  $msgwc.info("视频学习完成");
                 } else if (isJob("u-icon-doc")) {
                   await waitForElement(".ux-pdf-reader");
                   await readPPT(remotePage, this.cfg.readSpeed);
-                  $msg_and_log("info", "PPT完成");
+                  $msgwc.info("PPT完成");
                 } else if (isJob("u-icon-discuss")) {
                   await waitForElement(".j-reply-all");
                   await discussion(remotePage, this.cfg.discussionStrategy);
-                  $msg_and_log("info", "讨论完成");
+                  $msgwc.info("讨论完成");
                 } else if (isJob("u-icon-test")) {
                   const replay = await waitForElement(".j-replay");
                   if ((replay == null ? void 0 : replay.style.display) === "none") {
@@ -21776,24 +22541,21 @@ self.onmessage = function (e) {
                           worker.once("close", resolve);
                         });
                       });
-                      $msg_and_log("info", "测验完成");
+                      $msgwc.info("测验完成");
                     } else {
-                      $msg_and_log(
-                        "warn",
-                        "随堂测验自动答题功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启），即将跳过。"
-                      );
+                      $msgwc.warn("随堂测验自动答题功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启），即将跳过。");
                     }
                   } else {
-                    $msg_and_log("info", "随堂测验已完成，即将跳过。");
+                    $msgwc.info("随堂测验已完成，即将跳过。");
                   }
                 } else if (isJob("u-icon-text")) {
                   const key = "text-job-reload";
                   if (await lib.$store.getTab(key) === "1") {
                     lib.$store.setTab(key, "0");
-                    $msg_and_log("info", "文档已完成，即将跳过。");
+                    $msgwc.info("文档已完成，即将跳过。");
                   } else {
                     lib.$store.setTab(key, "1");
-                    $msg_and_log("info", "文档无需处理，将在刷新完成后跳过。");
+                    $msgwc.info("文档无需处理，将在刷新完成后跳过。");
                     await $.sleep(3e3);
                     window.location.reload();
                     return;
@@ -21804,9 +22566,9 @@ self.onmessage = function (e) {
                 await $.sleep(3e3);
                 if (canRun()) {
                   if (hasJob) {
-                    $msg_and_log("info", "准备跳转下一章");
+                    $msgwc.info("准备跳转下一章");
                   } else {
-                    $msg_and_log("warn", "未找到学习内容，或者此章节不支持自动学习！即将跳过本章节");
+                    $msgwc.warn("未找到学习内容，或者此章节不支持自动学习！即将跳过本章节");
                   }
                   await gotoNextJob();
                 }
@@ -21941,7 +22703,7 @@ self.onmessage = function (e) {
                   const hasJobs = jobs.every((job) => job);
                   const [isVideoJob, isPdfJob, isDiscussionJob, isQuizJob] = jobs;
                   if (hasJobs) {
-                    $msg_and_log("info", `正在学习：${lessonName || ""} - ${unitName || ""}`);
+                    $msgwc.info(`正在学习：${lessonName || ""} - ${unitName || ""}`);
                   }
                   if (isVideoJob) {
                     await waitForElement("video, audio");
@@ -21960,7 +22722,7 @@ self.onmessage = function (e) {
                   }
                   if (isQuizJob) {
                     await waitForElement(".lesson-quiz-question-rich-text");
-                    $msg_and_log("info", "开始答题");
+                    $msgwc.info("开始答题");
                     if (this.cfg.enableChapterTest) {
                       await new Promise((resolve) => {
                         commonWork({
@@ -21977,7 +22739,7 @@ self.onmessage = function (e) {
                             });
                             const interval = setInterval(() => {
                               if (canRun() === false) {
-                                $msg_and_log("warn", "检测到页面切换，无法继续答题，将关闭自动答题。");
+                                $msgwc.warn("检测到页面切换，无法继续答题，将关闭自动答题。");
                                 clearInterval(interval);
                                 worker.emit("close");
                               }
@@ -21987,12 +22749,9 @@ self.onmessage = function (e) {
                           start_delay_seconds: 3
                         });
                       });
-                      $msg_and_log("info", "测验完成");
+                      $msgwc.info("测验完成");
                     } else {
-                      $msg_and_log(
-                        "warn",
-                        "随堂测验自动答题功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启），即将跳过。"
-                      );
+                      $msgwc.warn("随堂测验自动答题功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启），即将跳过。");
                     }
                     return lib.$message.info("答题完成，准备跳转下一章");
                   }
@@ -22106,7 +22865,7 @@ self.onmessage = function (e) {
             await waitForQuestion();
             BackgroundProject.scripts.render.methods.pin(this);
             BackgroundProject.scripts.render.methods.normal();
-            $msg_and_log("info", "开始答题");
+            $msgwc.info("开始答题");
             commonWork({
               mount_script: this,
               workerProvider: (opts) => {
@@ -22116,7 +22875,7 @@ self.onmessage = function (e) {
                 });
                 const interval = setInterval(() => {
                   if (canRun() === false) {
-                    $msg_and_log("warn", "检测到页面切换，无法继续答题，将关闭自动答题。");
+                    $msgwc.warn("检测到页面切换，无法继续答题，将关闭自动答题。");
                     clearInterval(interval);
                     worker.emit("close");
                   }
@@ -22273,7 +23032,7 @@ self.onmessage = function (e) {
         return;
       }
       if (type === "chapter-test") {
-        $msg_and_log("info", `答题完成，将等待 ${stopSecondWhenFinish} 秒后进行保存或提交。`);
+        $msgwc.info(`答题完成，将等待 ${stopSecondWhenFinish} 秒后进行保存或提交。`);
         await $.sleep(stopSecondWhenFinish * 1e3);
         if (worker.isClose) {
           return;
@@ -22296,7 +23055,7 @@ self.onmessage = function (e) {
               if (sumbit) {
                 await rp.click(sumbit);
               } else {
-                $msg_and_log("warn", "没有找到提交按钮，将跳过提交。");
+                $msgwc.warn("没有找到提交按钮，将跳过提交。");
               }
             }
           }
@@ -22379,7 +23138,7 @@ self.onmessage = function (e) {
       if (worker.isClose) {
         return;
       }
-      $msg_and_log("info", `答题完成，将等待 ${stopSecondWhenFinish} 秒后进行保存或提交。`);
+      $msgwc.info(`答题完成，将等待 ${stopSecondWhenFinish} 秒后进行保存或提交。`);
       await $.sleep(stopSecondWhenFinish * 1e3);
       if (worker.isClose) {
         return;
@@ -22404,7 +23163,7 @@ self.onmessage = function (e) {
             if (sumbit) {
               await rp.click(sumbit);
             } else {
-              $msg_and_log("warn", "没有找到提交按钮，将跳过提交。");
+              $msgwc.warn("没有找到提交按钮，将跳过提交。");
             }
           }
         }
@@ -22448,7 +23207,7 @@ self.onmessage = function (e) {
         if (next2) {
           await remotePage.click(next2);
         } else {
-          $msg_and_log("error", "未找到PPT的下一页按钮！");
+          $msgwc.error("未找到PPT的下一页按钮！");
           return;
         }
         await $.sleep(readSpeed2 * 1e3);
@@ -22465,7 +23224,7 @@ self.onmessage = function (e) {
         if (next2) {
           await remotePage.click(next2);
         } else {
-          $msg_and_log("error", "未找到PPT的下一页按钮！");
+          $msgwc.error("未找到PPT的下一页按钮！");
           return;
         }
         await $.sleep(readSpeed2 * 1e3);
@@ -22475,7 +23234,7 @@ self.onmessage = function (e) {
   async function discussion(remotePage, discussionStrategy2) {
     var _a, _b, _c, _d, _e, _f;
     if (discussionStrategy2 === "not-reply") {
-      return $msg_and_log("warn", "讨论自动回复功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启）。");
+      return $msgwc.warn("讨论自动回复功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启）。");
     }
     let res = "";
     if (discussionStrategy2 === "max-show-up") {
@@ -22486,7 +23245,7 @@ self.onmessage = function (e) {
       }
       const content = (_b = (_a = [...mapping.entries()].sort((a, b) => b[1] - a[1])) == null ? void 0 : _a[0]) == null ? void 0 : _b[0];
       if (!content) {
-        $msg_and_log("error", "读取出现最多评论失败！");
+        $msgwc.error("读取出现最多评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "max-fav") {
@@ -22502,20 +23261,20 @@ self.onmessage = function (e) {
       }
       const content = ((_d = maxEl == null ? void 0 : maxEl.querySelector(".j-content")) == null ? void 0 : _d.textContent) || "";
       if (!content) {
-        $msg_and_log("error", "读取最多点赞评论失败！");
+        $msgwc.error("读取最多点赞评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "random") {
       const list = Array.from(document.querySelectorAll(".j-reply-all .f-pr .j-content"));
       const content = ((_e = list[Math.floor(Math.random() * list.length)]) == null ? void 0 : _e.textContent) || "";
       if (!content) {
-        $msg_and_log("error", "读取随机评论失败！");
+        $msgwc.error("读取随机评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "use-newest") {
       const content = ((_f = document.querySelector(".j-reply-all .f-pr .first .j-content")) == null ? void 0 : _f.textContent) || "";
       if (!content) {
-        $msg_and_log("error", "读取最新评论失败！");
+        $msgwc.error("读取最新评论失败！");
       }
       res = content;
     }
@@ -22528,17 +23287,17 @@ self.onmessage = function (e) {
         await remotePage.click(submit);
         lib.$message.info("提交回复成功！");
       } else {
-        $msg_and_log("error", "获取提交按钮失败！");
+        $msgwc.error("获取提交按钮失败！");
       }
       await $.sleep(2e3);
     } else {
-      $msg_and_log("error", "获取评论输入框失败！");
+      $msgwc.error("获取评论输入框失败！");
     }
   }
   async function discussion_v2(remotePage, discussionStrategy2) {
     var _a, _b, _c, _d;
     if (discussionStrategy2 === "not-reply") {
-      return $msg_and_log("warn", "讨论自动回复功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启）。");
+      return $msgwc.warn("讨论自动回复功能已关闭（上方菜单栏-中国大学MOOC-学习脚本中开启）。");
     }
     let res = "";
     const text_list = Array.from(document.querySelectorAll("article.soft-shell.p-5 > p"));
@@ -22549,7 +23308,7 @@ self.onmessage = function (e) {
       }
       const content = (_b = (_a = [...mapping.entries()].sort((a, b) => b[1] - a[1])) == null ? void 0 : _a[0]) == null ? void 0 : _b[0];
       if (!content) {
-        $msg_and_log("error", "读取出现最多评论失败！");
+        $msgwc.error("读取出现最多评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "max-fav") {
@@ -22565,19 +23324,19 @@ self.onmessage = function (e) {
       }
       const content = ((_d = maxEl == null ? void 0 : maxEl.querySelector("p.whitespace-pre-wrap")) == null ? void 0 : _d.textContent) || "";
       if (!content) {
-        $msg_and_log("error", "读取最多点赞评论失败！");
+        $msgwc.error("读取最多点赞评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "random") {
       const content = text_list[Math.floor(Math.random() * text_list.length)].textContent || "";
       if (!content) {
-        $msg_and_log("error", "读取随机评论失败！");
+        $msgwc.error("读取随机评论失败！");
       }
       res = content;
     } else if (discussionStrategy2 === "use-newest") {
       const content = text_list[0].textContent || "";
       if (!content) {
-        $msg_and_log("error", "读取最新评论失败！");
+        $msgwc.error("读取最新评论失败！");
       }
       res = content;
     }
@@ -22590,11 +23349,11 @@ self.onmessage = function (e) {
         await remotePage.click(submit);
         lib.$message.info("提交回复成功！");
       } else {
-        $msg_and_log("error", "获取提交按钮失败！");
+        $msgwc.error("获取提交按钮失败！");
       }
       await $.sleep(2e3);
     } else {
-      $msg_and_log("error", "获取评论输入框失败！");
+      $msgwc.error("获取评论输入框失败！");
     }
   }
   async function networkIdleRequire(rp, cb) {
@@ -22881,7 +23640,10 @@ self.onmessage = function (e) {
       }),
       exam: new lib.Script({
         name: "自动考试",
-        matches: [["考试界面", "examination.xuetangx.com/exam/"]],
+        matches: [
+          ["考试界面", "examination.xuetangx.com/exam/"],
+          ["长江雨课堂考试界面", "changjiang-exam.yuketang.cn/exam"]
+        ],
         namespace: "yuketang.study.exam",
         configs: {
           notes: workNotes$1
@@ -23604,7 +24366,11 @@ self.onmessage = function (e) {
       root: ".exam-main--content .subject-item",
       elements: {
         title: ["h3", "h4", "h5", "h6"].map((h2) => `${h2.trim()}.clearfix.exam-font`).join(","),
-        options: "ul.list-unstyled li",
+        options: [
+          "ul.list-unstyled li",
+          "ul.list-inline.list-unstyled-radio li",
+          "ul.list-unstyled.list-unstyled-checkbox li"
+        ].join(", "),
         textareas: (root2) => {
           const editors = lib.$$el('iframe[id^="ueditor_"]', root2);
           if (editors.length) {
@@ -23627,18 +24393,17 @@ self.onmessage = function (e) {
         period: opts.period
       }),
       work: async (ctx) => {
-        var _a2;
         const { elements: elements2, searchInfos } = ctx;
         const type = (() => {
-          var _a3, _b, _c;
-          const cl = ((_c = (_b = (_a3 = ctx == null ? void 0 : ctx.root) == null ? void 0 : _a3.querySelector(".item-type")) == null ? void 0 : _b.textContent) == null ? void 0 : _c.trim()) || "";
+          var _a2, _b, _c;
+          const cl = ((_c = (_b = (_a2 = ctx == null ? void 0 : ctx.root) == null ? void 0 : _a2.querySelector(".item-type")) == null ? void 0 : _b.textContent) == null ? void 0 : _c.trim()) || "";
           return cl.includes("单选题") ? "single" : cl.includes("多选题") ? "multiple" : cl.includes("判断题") ? "judgement" : cl.includes("填空题") ? "completion" : void 0;
         })();
         if (type && (type === "multiple" || type === "single")) {
           const resolver = createDefaultQuestionResolver(ctx, (o) => extractTextWithImages(o).text)[type];
           return await resolver(searchInfos, elements2.options, async (type2, answer, option) => {
             const label = option.querySelector("label");
-            if (!(label == null ? void 0 : label.classList.contains("is-checked")) || !option.querySelector(".el-icon-check")) {
+            if (!(label == null ? void 0 : label.classList.contains("is-checked")) && !option.querySelector(".el-icon-check")) {
               label == null ? void 0 : label.click();
               await lib.$.sleep(500);
             }
@@ -23649,7 +24414,8 @@ self.onmessage = function (e) {
           const result = resolveJudgement(answersGroup, optionTexts);
           if (result.finish && result.option) {
             const index = optionTexts.indexOf(result.option);
-            (_a2 = ctx.elements.options[index]) == null ? void 0 : _a2.click();
+            const label = ctx.elements.options[index].querySelector("label");
+            label == null ? void 0 : label.click();
             return { finish: true };
           }
           return { finish: false };
@@ -23753,7 +24519,9 @@ self.onmessage = function (e) {
   exports2.resolveSingle = resolveSingle;
   exports2.setAnswererConfigProvider = setAnswererConfigProvider;
   exports2.splitAnswer = splitAnswer;
+  exports2.splitAnswerBySpaceSafely = splitAnswerBySpaceSafely;
   exports2.start = lib.start;
+  exports2.symbolFallback = symbolFallback;
   exports2.waitForAnswererConfig = waitForAnswererConfig;
   Object.defineProperties(exports2, { __esModule: { value: true }, [Symbol.toStringTag]: { value: "Module" } });
 });

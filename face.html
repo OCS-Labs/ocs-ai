@@ -14,7 +14,7 @@ button.sec{background:#fff;color:#111827;border:1px solid #d0d7de}
 button.sm{font-size:12.5px;padding:4px 10px}
 button:disabled{opacity:.5;cursor:not-allowed}
 .hint{color:#6b7280;font-size:12.5px}
-.ok{color:#047857}.bad{color:#b91c1c}.warn{color:#b45309}
+.ok{color:#047857}.bad{color:#b91c1c}.warn{color:#b45309}.muted{color:#6b7280}
 code{background:#f3f4f6;padding:1px 5px;border-radius:4px}
 #qr{max-width:320px;width:100%;border:1px solid #e5e7eb;border-radius:8px;margin-top:10px}
 input,select{font:inherit;padding:6px 8px;border:1px solid #d0d7de;border-radius:8px;width:100%;box-sizing:border-box}
@@ -54,8 +54,12 @@ label{font-size:12.5px;color:#6b7280;display:block;margin-bottom:3px}
     钉钉/企业微信能在消息里直接显示二维码图片；飞书只能发链接（点开看）。<br>
     <b>可以配多个机器人</b>：同类型的渠道会全部一起发，互不覆盖。
     <b>绑定账号</b>填账号 id（如 <code>default</code> / <code>accB</code>）＝只收这个账号的码；<b>留空</b>＝所有账号的码都发到这里。<br>
-     钉钉渠道可以填 <b>@ 手机号</b>：发二维码时会 @ 这些人（手机号必须是该群成员），消息里也会带上<b>发送时间</b>。
+     钉钉渠道可以填 <b>@ 手机号</b>：发二维码时会 @ 这些人（手机号必须是该群成员），消息里也会带上<b>发送时间</b>。<br>
+    <b>打不开图时的首选</b>：加一个 <b>QQ邮箱</b> 渠道——二维码图片直接内嵌在邮件正文里，不经过图床，手机流量/WiFi 都能看（收件邮箱留空＝发给本机已存的邮箱）。
   </div>
+  <div id="delivery" class="hint" style="margin-bottom:8px"></div>
+  <div id="mailSlots" class="hint" style="margin-bottom:8px"></div>
+  <div id="imgBase" class="hint" style="margin-bottom:8px"></div>
   <div id="accCover" class="hint" style="margin-bottom:12px"></div>
   <div id="chList"></div>
   <div style="margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -65,6 +69,7 @@ label{font-size:12.5px;color:#6b7280;display:block;margin-bottom:3px}
       <option value="feishu">飞书群机器人</option>
       <option value="sct">Server酱（微信，5 条/天）</option>
       <option value="pushplus">pushplus（微信，需实名）</option>
+      <option value="email">QQ邮箱（图片内嵌在邮件里，不依赖图床）</option>
     </select>
     <button class="sec" onclick="addCh()">添加一个渠道</button>
     <button onclick="saveCh()">保存并立即生效</button>
@@ -122,8 +127,8 @@ label{font-size:12.5px;color:#6b7280;display:block;margin-bottom:3px}
 </main>
 <script>
 function escHtml(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
-var LABEL = {dingtalk:'钉钉群机器人', wecom:'企业微信群机器人', feishu:'飞书群机器人', sct:'Server酱', pushplus:'pushplus'};
-var TYPES = ['dingtalk','wecom','feishu','sct','pushplus'];
+var LABEL = {dingtalk:'钉钉群机器人', wecom:'企业微信群机器人', feishu:'飞书群机器人', sct:'Server酱', pushplus:'pushplus', email:'QQ邮箱（图纸内嵌，最稳）'};
+var TYPES = ['dingtalk','wecom','feishu','sct','pushplus','email'];
 var PH = {
   dingtalk:'https://oapi.dingtalk.com/robot/send?access_token=...',
   wecom:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
@@ -198,6 +203,9 @@ async function refreshStatus(){
         }).join('、'));
       }
     }
+    renderDelivery(j.delivery || {});
+  renderMailSlots(j.mail || {});
+    renderImgBase(j.imgBase || '');
     document.getElementById('stat').innerHTML = parts.join(' ');
   }catch(e){
     document.getElementById('stat').innerHTML = '<span class="bad">状态获取失败：' + escHtml(e.message) + '</span>';
@@ -210,7 +218,7 @@ async function loadChannels(){
     // account 空 = 全部账号，必须原样保留，不能当成 default
     rows = (j.channels || []).map(function(c){
       return {
-        id: c.id || '', type: c.type, account: c.account || '', name: c.name || '', secret: '', masked: c.masked || '', set: !!c.set,
+        id: c.id || '', type: c.type, account: c.account || '', name: c.name || '', secret: '', masked: c.masked || '', set: !!c.set, to: c.to || '',
         atMobiles: (c.atMobiles || []).join(', '), atUserIds: (c.atUserIds || []).join(', '), atAll: !!c.atAll
       };
     });
@@ -225,6 +233,66 @@ async function loadChannels(){
   }catch(e){
     document.getElementById('chMsg').innerHTML = '<span class="bad">读取配置失败：' + escHtml(e.message) + '</span>';
   }
+}
+
+// 送达状态条：抓码成功 ≠ 送到了，所以这里单独显示「最近成功 / 最近失败」
+// 失败以前只写进 usage.log 和 monitor/alerts/face-notify.txt，没人会去翻——这是它的替代品。
+function shortTimeText(s){
+  const m = String(s || '').match(/(\d{2}:\d{2}:\d{2})\s*$/);
+  return m ? m[1] : String(s || '');
+}
+function renderDelivery(d){
+  const el = document.getElementById('delivery');
+  if (!el) return;
+  const ok = d.lastOk || null;
+  const bad = d.lastFail || null;
+  const now = Date.now();
+  let html = '';
+  if (ok) {
+    const ageMs = now - Number(ok.ts || 0);
+    const stale = ageMs > 6 * 3600 * 1000;
+    html += '最近一次送达：' + (stale ? '<span class="warn">成功（但已 ' + Math.round(ageMs / 3600000) + ' 小时没有新码了）</span>' : '<span class="ok">成功</span>')
+      + ' ' + escHtml(shortTimeText(ok.tsLocal)) + '（' + escHtml(ok.account || '?') + ' / ' + escHtml(ok.via || '') + '）';
+  } else {
+    html += '最近一次送达：<span class="warn">本次启动后还没有成功送达过</span>';
+  }
+  // 失败比成功更该抢眼：只有失败时间晚于成功时间时才单独列出来
+  if (bad && (!ok || Number(bad.ts || 0) >= Number(ok.ts || 0))) {
+    html += '<br><span class="bad">最近一次失败</span> ' + escHtml(shortTimeText(bad.tsLocal)) + '（' + escHtml(bad.account || '?') + '）：'
+      + escHtml(String(bad.error || '').slice(0, 160));
+  }
+  html += '<br>本次启动累计：成功 <b>' + Number(d.okCount || 0) + '</b> 次，失败 <b>' + Number(d.failCount || 0) + '</b> 次';
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+// 两个发件箱：主发件箱失效时自动改用兜底发件箱（配置命令：scripts\setup-mail.ps1 -Slot fallback）
+function renderMailSlots(m){
+  const el = document.getElementById('mailSlots');
+  if (!el) return;
+  const main = m.main || null;
+  const fb = m.fallback || null;
+  const desc = function(x){
+    if (!x) return '<span class="muted">检测中…</span>';
+    if (x.ok) return '<span class="ok">可用</span> ' + escHtml(x.account || '') + (x.host ? '（' + escHtml(x.host) + '）' : '');
+    return '<span class="muted">未配置</span>';
+  };
+  const sig = JSON.stringify([main, fb]);
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.innerHTML = '发件箱（主）：' + desc(main)
+    + '<br>兜底发件箱：' + desc(fb)
+    + (fb && fb.ok ? '' : '　<span class="muted">主发件箱认证/连接失败时才会自动用它</span>');
+}
+
+// 局域网直连图（方案 B）：只在值变化时重绘，避免 3 秒轮询闪烁
+function renderImgBase(base){
+  const ib = document.getElementById('imgBase');
+  if (!ib) return;
+  if (!base) { if (ib.innerHTML) ib.innerHTML = ''; return; }
+  if (ib.dataset.base === base) return;
+  ib.dataset.base = base;
+  ib.innerHTML = '局域网直连图：<code>' + escHtml(base) + '</code>　手机连<b>同一个 WiFi</b> 时二维码走这个地址（不经过任何图床）；'
+    + '手机浏览器打不开这个地址就说明手机到电脑不通，改用 QQ 邮箱渠道。';
 }
 
 function renderAccCover(nf){
@@ -244,12 +312,17 @@ function renderChannels(){
   let html = '';
   for(let i=0;i<rows.length;i++){
     const r = rows[i];
-    const ph = r.set ? ('已配置：' + (r.masked || '') + '（留空=不改）') : (PH[r.type] || '');
+    const isMail = r.type === 'email';
+    const ph = isMail ? '留空＝发给自己（用本机已存的邮箱账号）' : (r.set ? ('已配置：' + (r.masked || '') + '（留空=不改）') : (PH[r.type] || ''));
+    const secLabel = isMail ? '收件邮箱' : 'Webhook 地址 / 密钥';
+    const secInput = isMail
+      ? '<input value="' + escHtml(r.to || '') + '" placeholder="' + escHtml(ph) + '" oninput="rows[' + i + '].to=this.value">'
+      : '<input value="' + escHtml(r.secret) + '" placeholder="' + escHtml(ph) + '" oninput="rows[' + i + '].secret=this.value">';
     html += '<div class="ch">'
       + '<div><label>渠道</label><select onchange="chType(' + i + ', this.value)">'
       + TYPES.map(function(t){ return '<option value="' + t + '"' + (t === r.type ? ' selected' : '') + '>' + LABEL[t] + '</option>'; }).join('')
       + '</select></div>'
-      + '<div><label>Webhook 地址 / 密钥</label><input value="' + escHtml(r.secret) + '" placeholder="' + escHtml(ph) + '" oninput="rows[' + i + '].secret=this.value"></div>'
+      + '<div><label>' + secLabel + '</label>' + secInput + '</div>'
       + '<div><label>绑定账号（留空＝全部账号）</label><input value="' + escHtml(r.account) + '" placeholder="留空＝全部账号" oninput="rows[' + i + '].account=this.value"></div>'
       + '<div><label>备注（群/机器人名字）</label><input value="' + escHtml(r.name) + '" placeholder="例如：第二账号群" oninput="rows[' + i + '].name=this.value"></div>'
       + '<div><label>操作</label><div class="chacts">'
@@ -271,7 +344,7 @@ function renderChannels(){
 function chType(i, v){ rows[i].type = v; rows[i].set = false; rows[i].masked = ''; renderChannels(); }
 function delCh(i){ rows.splice(i, 1); renderChannels(); }
 function addCh(){
-  rows.push({ id: '', type: document.getElementById('addType').value, account: '', name: '', secret: '', masked: '', set: false, atMobiles: '', atUserIds: '', atAll: false });
+  rows.push({ id: '', type: document.getElementById('addType').value, account: '', name: '', secret: '', to: '', masked: '', set: false, atMobiles: '', atUserIds: '', atAll: false });
   renderChannels();
 }
 
@@ -288,7 +361,7 @@ async function saveCh(){
     // account 空字符串 = 全部账号（服务端语义），不能再 fallback 成 default
     channels: rows.map(function(r){
       return {
-        id: r.id || '', type: r.type, account: String(r.account || '').trim(), name: String(r.name || '').trim(), masked: r.masked || '', webhook: r.secret || '',
+        id: r.id || '', type: r.type, account: String(r.account || '').trim(), name: String(r.name || '').trim(), masked: r.masked || '', webhook: r.type === 'email' ? '' : (r.secret || ''), to: r.type === 'email' ? String(r.to || '').trim() : '',
         atMobiles: String(r.atMobiles || '').trim(), atUserIds: String(r.atUserIds || '').trim(), atAll: !!r.atAll
       };
     })

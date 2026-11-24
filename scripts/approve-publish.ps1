@@ -173,7 +173,10 @@ if (-not ($remoteUrl -match '^(git@|ssh://)')) {
     exit 6
 }
 
-$keyPath = Join-Path (Join-Path $env:LOCALAPPDATA "ocs-ai-release") "deploy_key_ed25519"
+# 新仓库的 key 名为 ocs_ai_release_ed25519；老仓库遗留 deploy_key_ed25519 只作兜底（两者属于不同仓库，别混用）
+$keyDir = Join-Path $env:LOCALAPPDATA "ocs-ai-release"
+$keyPath = Join-Path $keyDir "ocs_ai_release_ed25519"
+if (-not (Test-Path $keyPath)) { $keyPath = Join-Path $keyDir "deploy_key_ed25519" }
 $sshExe = Join-Path $env:WINDIR "System32\OpenSSH\ssh.exe"
 if (-not (Test-Path $keyPath)) {
     Write-Host "找不到 deploy key：$keyPath，先跑 scripts\setup-deploy-key.ps1。" -ForegroundColor Red

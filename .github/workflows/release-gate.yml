@@ -76,8 +76,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: 人脸重推单测
-        run: node tests/face-repush.test.mjs
+      - name: 单元测试（零框架，三个逐个跑）
+        run: |
+          for f in tests/*.test.mjs; do
+            echo "== $f =="
+            node "$f"
+          done
 
   release:
     needs: [gate, test]

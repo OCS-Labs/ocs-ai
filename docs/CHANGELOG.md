@@ -4,7 +4,25 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.0.0（当前）
+### v2.0.1（当前）
+
+**小版本（补丁）**：只把旧目录里尚未提交的功能改动追平进新仓，不改既有接口、配置格式和启动方式，老 `config.json` 不用动。
+
+- **追平邮件通道与局域网直连图（`server.mjs` / `face.html` / `mailer.mjs` / `scripts/setup-mail.ps1` / `scripts/notify.ps1` / `scripts/mail-cred.ps1`）**
+  - 现象：v2.0.0 只搬了已提交的内容，旧目录里 16:13 之后还在工作树里的一批改动没跟过来。用新目录启动会缺三样：人脸二维码的「QQ 邮箱」渠道、主/兜底两个发件箱自动切换、局域网直连图（手机在同一 WiFi 直接看图，不用图床）。
+  - 根因：迁移只搬 `HEAD` 能看到的文件；这批改动分散在 6 个文件里，其中 2 个是全新文件，靠一次 `git add` 带不过来。
+  - 修法：按字节拷入（保留 BOM/CRLF），只做两处必要改动——`scripts/notify.ps1` 里 `$script:RepoSlug` 在旧目录被写回过迁移前的个人仓库地址，改回 `OCS-Labs/ocs-ai`；`face.html` 有一句注释指向未纳入新仓的 `docs/项目记忆`（§26），换成等价的可执行命令 `scripts\setup-mail.ps1 -Slot fallback`。
+  - 验证：`node scripts/check-version.mjs --json` 得 `2.0.1 / v2.0.1`；三个单测全过（`face-repush` 10/10、`face-retry` 10/10、`completion-hybrid` 11/11）；隐私门禁扫 15 个改动文件、28037 行待扫，L1/L2 均 0 命中。
+- **网课脚本 5.5.2 → 5.6.1**：`OCS-5.6.1-鱼鱼版.user.js` 覆盖 `OCS-5.5.2-鱼鱼版.user.js`（后者删除）；`server.mjs` 的兜底文件名同步指向 5.6.1；`LICENSE` 第三方声明同步改名。脚本本体 MIT、作者 enncy，隐私门禁 0 命中。
+- **补测试** `tests/completion-hybrid.test.mjs`：v2.0.0 漏搬的第三个单测。顺带把云端 `test` 步骤从只跑 `face-repush` 改成跑 `tests/*.test.mjs`（三个都跑），否则新增的两个测试永远不会在 CI 里被执行。
+- **`.gitignore` 补两条**：`tmp/`（`tmp/face-img/` 里是**确实可用的二维码图片**，入库等于把核验通道泄出去）、`undefined/`（缺参数时误建的字面量目录，里面是上游请求报文）。
+- **文档**：README「结构」表补 `mailer.mjs`、更新脚本版本与测试行、`scripts/` 行补三个通知脚本，版本指针改 v2.0.1；`docs/文件索引.md` 头部说明本表未收录 v2.0.0 起的新文件，并加「补记」段。
+
+**是否需重启**：是（`server.mjs` 有改动，新增人脸图服务与邮件通道，重启后 `/health` 才报 2.0.1）。
+
+**已知缺口**：`docs/文件索引.md` 与 `docs/校验与说明.md` 的 SHA256 表未重新生成（含新增 4 个文件、改名 1 个），计划与目录重组一起在 v2.1.0 处理。
+
+### v2.0.0（历史）
 
 - **迁移到组织仓库 OCS-Labs/ocs-ai（全新历史，不继承旧仓提交记录）**
   - 为什么：旧仓挂在个人账户下，早期文档在历史里留下过个人邮箱痕迹，即使当前已删，`git log` 仍可翻到；团队协作需要的是组织级成员与权限管理，而个人仓做不到。
