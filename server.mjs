@@ -15,6 +15,7 @@ import crypto from 'node:crypto'
 import os from 'node:os'
 import { findFacePopup, captureFaceQr, refreshFaceQr } from './face.mjs'
 import { readMailCred, smtpSend, mailCredReady } from './mailer.mjs'
+import { startReportWatch, readWatchState } from './report-watch.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CONFIG_FILE = path.join(here, 'config.json')
@@ -1887,9 +1888,20 @@ async function handle(req, res) {
       visionEnabled: vc.enabled,
       visionDisabledReason: vc.reason || undefined,
       visionNote: vc.note || undefined,
-      features: { cors: true, getAnswer: true, errorField: true, vision: vc.enabled },
+      features: { cors: true, getAnswer: true, errorField: true, vision: vc.enabled, reportWatch: true },
       warnings: CONFIG_WARNINGS,
       cache: { enabled: cfg.useCache === true, size: Object.keys(CACHE).length, hits: cacheHits, only: Boolean(cfg.cacheOnly) },
+    }, req)
+  }
+
+  // 观看进度上报探针：report-watch.mjs 的最近状态
+  // 学习通播放器每约 60 秒往 mooc-ans/multimedia/log 上报一次；连续 2 次非 200 / 无 isPassed
+  // 说明这段时间的时长没入账（403 就是权限被拒），watch.accounts[端口].alert 会带上原因。
+  if (url.pathname === '/api/report-watch') {
+    const st = readWatchState()
+    return json(res, 200, {
+      ok: true,
+      watch: st || { accounts: {}, reason: 'report-watch 还没跑起来（中继刚启动或该功能被关闭）' },
     }, req)
   }
 
@@ -3487,4 +3499,11 @@ server.listen(cfg.port, cfg.host, () => {
       if (!vc0.enabled) log('vision 已禁用：' + vc0.reason)
       else log('vision 已启用：模型 ' + vc0.model + (vc0.note ? '（' + vc0.note + '）' : ''))
   startFaceAutoWatcher()
+  // 观看进度上报探针：只旁听 CDP 的 Network 响应，不注入页面、不改播放
+  try {
+    startReportWatch({ tickMs: 5000 })
+    log('report-watch 已启动：每 5 秒巡检各账号 CDP 的 multimedia/log 响应')
+  } catch (e) {
+    log('report-watch 启动失败：' + (e && e.message ? e.message : String(e)))
+  }
 })

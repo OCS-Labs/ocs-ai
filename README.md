@@ -35,16 +35,21 @@
 | `OCS-5.6.1-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.1，MIT，作者 enncy） |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
 | `watchdog.vbs` | 每 10 分钟健康检查，挂了自动拉起 |
+| `report-watch.mjs` | 观看进度上报看门狗：CDP 旁听 `/mooc-ans/multimedia/log/`，连续 2 次异常即告警（只读，不碰播放） |
+| `auto-inspect.mjs` + `inspect-plan.json` | 自动监察与本机计划（账号、时间窗、修复开关）；报告写到 `报告/自动监察/`（**不进仓库**），`start-inspect-hidden.vbs` 隐藏窗口启动 |
+| `monitor/` | 运维监控面板（127.0.0.1:8790，SSE 实时）：`monitor.mjs` 服务、`rules.json` 告警阈值、`public/index.html` 前端 |
+| `assets/icons/` | 中继 / 托盘 / 面板图标（512 px PNG 与 ICO 两版）与文档配图 |
 | `install.ps1` / `安装.cmd` | 交互安装 |
 | `install-silent.ps1` / `静默安装.cmd` | 静默安装（供自动化调用） |
 | `使用教程.pdf` / `.md` | 教程 |
 | `manifest.json` | 机器可读元数据 |
 | `校验与说明.md` | SHA256 校验值、为什么杀软会误报 |
-| `tests/*.test.mjs` | 单元测试（零框架，`node tests/xxx.test.mjs`）：`face-repush`（重推判定，10 例）、`face-retry`（重试与退避）、`completion-hybrid`（混合完成判定） |
+| `tests/*.test.mjs` | 单元测试（零框架，`node tests/xxx.test.mjs`）：`face-repush`（重推判定，10 例）、`face-retry`（重试与退避，10 例）、`completion-hybrid`（混合完成判定，11 例）、`video-heal`（视频死链自愈，22 例）、`auto-inspect`（自动监察，6 例） |
 | `docs/文件索引.md` | 全部受控文件的用途索引、改名风险、移动前的检查清单 |
 | `docs/CHANGELOG.md` | 更新记录（v1.3.0 起，最新在前），从本文件拆出 |
+| `docs/教程-定时发布自动化.md` | 定时发布流水线的搭建教程与踩坑复盘（14 章，面向接手的人） |
 | `mobile-monitor/` | 手机监控方案（**纯文档，未实现**）：`README.md` 已定决策与已知事实、`PLAN.md` 背景、`EXECUTION.md` 执行手册（P0–P5、安全约束、测试与回滚） |
-| `scripts/` | 发布自动化：`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性校验；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 是本机通知通道（凭证在 DPAPI，不入库） |
+| `scripts/` | 发布自动化：`nightly.ps1`（夜间包装器，忙则顺延）/ `publish.ps1`（生成 `release-pending/` 待批准包）/ `approve-publish.ps1`（人工批准后 commit + SSH push + 轮询 tag）/ `register-task.ps1`（注册 23:00 计划任务）；`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 通知通道（凭证在 DPAPI，不入库）；`setup-deploy-key.ps1` 生成 deploy key |
 | `.github/workflows/release-gate.yml` | 云端发布闸门：隐私门禁 → 版本一致性 → 单测 → 打 tag / 建 Release |
 
 > 说明：本机调试用的临时探针/看护脚本（CDP 采样、二维码寿命统计等）放在 `.watch/`，已被 `.gitignore` 忽略、**不入库**；`docs/` 里提到 `.watch/*.mjs` 指的就是这些本地脚本，按文中描述可重写。
@@ -65,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.0.1 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.0 的改动就在该文件开头。
 
 ## 许可
 

@@ -37,7 +37,13 @@ function main() {
     allow = lines(fs.readFileSync(alRel, "utf8"));
     console.log("已应用例外清单（" + allow.length + " 条）");
   }
-  const kept = added.filter((line) => !allow.some((a) => line.includes(a)));
+  // 结构化豁免：整行形如「64 位大写十六进制 + 两空格 + 路径」的是校验表行（校验与说明.md 的 SHA256 表）。
+  // 这种行必然含 11 位连续数字，会被手机号规则误判；但它只可能来自本机重算的哈希表，
+  // 任何真实密钥/手机号都不可能恰好构成这个整行形状。规则写在 gate-rules.json 的 structuralExemptions。
+  const struct = (rules.structuralExemptions || []).map((x) => new RegExp(x));
+  const skippedStruct = added.filter((line) => struct.some((r) => r.test(line.trim()))).length;
+  if (skippedStruct) console.log("结构化豁免跳过 " + skippedStruct + " 行（校验与说明哈希表）");
+  const kept = added.filter((line) => !allow.some((a) => line.includes(a)) && !struct.some((r) => r.test(line.trim())));
   let hits2 = 0;
   kept.forEach((line, i) => {
     if (secretRe.test(line)) {

@@ -1,5 +1,8 @@
 {
   "forbiddenPaths": "(^|/)(config\\.json|config\\.local\\.json|ds-api-ocs\\.txt|accounts\\.json\\.bak[^/]*)$|(^|/)boot-url[^/]*\\.local\\.txt$|(^|/)(browser-profile[^/]*|tools|node|scratch|_backup|_bak|_probe_tmp|\\.watch|release-pending)/|\\.(db|db-journal|crx|log)$|(^|/)(Cookies|Cookies-journal|Login Data|Login Data For Account|Web Data|Web Data-journal|History|Preferences)$|(^|/)报告/|(^|/)report-watch\\.json(\\.tmp)?$",
   "secretPatterns": "-----BEGIN [A-Z ]*PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|access_token=[A-Za-z0-9_-]{16,}|oapi\\.dingtalk\\.com/robot/send|(^|[^0-9])1[3-9][0-9]{9}([^0-9]|$)|_uid=[0-9]+|enc=[A-Za-z0-9%]{16,}|[A-Za-z0-9._%+-]+@(qq|163|126|sina|gmail|outlook|foxmail)\\.com",
-  "allowlist": ".github/privacy-allowlist.txt"
+  "allowlist": ".github/privacy-allowlist.txt",
+  "structuralExemptions": [
+    "^[0-9A-F]{64}  \\S+$"
+  ]
 }

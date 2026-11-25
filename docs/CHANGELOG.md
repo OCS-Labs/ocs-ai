@@ -4,7 +4,46 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.0.1（当前）
+### v2.1.0（当前）
+
+**次版本**：把旧目录的 v1.101 线合并进组织仓——补齐用户脚本的弹窗守卫与人脸兜底、视频死链自愈、自动监察与监控面板源码，并重算索引与哈希表。不改配置格式、不改启动入口，老 `config.json` 直接可用。
+
+- **两仓合并（旧目录 v1.101 → `OCS-Labs/ocs-ai`）**
+  - 背景：11-24 迁到新目录后，旧目录仍在继续开发（弹窗卡死修复、死链自愈、自动监察、面板图标等 30 余个文件），两边分叉；新仓停在 v2.0.1。
+  - 做法：旧仓先冻结成快照提交（`wip: v1.101 线冻结快照`），只把 122 个受控文件作为**独立提交** `upstream/v1.101` 拉进新仓，**不继承旧仓历史**（旧历史里有早期个人邮箱记录）；再在 `merge/v2.1.0` 上逐文件合并。
+  - 取旧仓：用户脚本（+541/−2 行）、`server.mjs`（+381/−33）、`face.mjs`、`monitor/monitor.mjs`、`open-browser-edge.ps1`、`jcdkz.ps1`、`update.ps1`、`monitor/public/index.html`，另加 17 个新增文件（`auto-inspect.mjs`、`report-watch.mjs`、两个新单测、`assets/icons/` 8 个、`inspect-plan.json`、`start-inspect-hidden.vbs`、两篇复盘文档、`mobile-monitor/TASK-REPORT.md`）。
+  - 保留新仓：隐私门禁规则与 CI、`LICENSE`、`README.md`、`approve-publish.ps1`、`setup-deploy-key.ps1`、`scripts/notify.ps1`（`$script:RepoSlug` 指向 OCS-Labs）、`face.html`、`mobile-monitor/PLAN.md`。
+  - 排除：3 篇内部记录（项目记忆、接续说明、发布自动化计划）与 `报告/` 7 份，不进组织仓。
+  - 验证：33 个文件、+3378/−91，受控 105 → 123；8 个 `.mjs` 过 `node --check`；5 组单测全过（`face-repush` 10/10、`face-retry` 10/10、`completion-hybrid` 11/11、`video-heal` 22/22、`auto-inspect` 6/6）；21 个 `.ps1` 全部通过 PowerShell 5.1 语法解析；`git ls-files` 里 `报告/`、`docs/项目记忆*`、`docs/接续说明*` 命中 0。
+- **弹窗守卫 + 人脸识别兜底（用户脚本 +541 行）**
+  - 现象：超星把「人脸采集」弹窗结构常驻在 DOM 里（弹窗收起后 `src` 属性不清空），旧逻辑只看 `src` 有值，于是「没弹窗」被报成「检测到人脸」，脚本永远卡在等待里；另有遮挡弹窗挡住任务点导致点不动。
+  - 修法：新增 `isFacePopupShown()`（沿祖先链查 `display:none`/`visibility:hidden`/`opacity:0`，并要求 `getBoundingClientRect()` 宽高 > 10）与 `isFaceMaskShown()`；`hasFaceRecognition()` 改为「`src` 有值 **且** 弹窗可见」；跳转/点击前先清可见遮挡层。
+  - 验证：脚本内埋版本探针 `document.documentElement.dataset.ocsFacePatch`，课程页控制台可读到当前生效版本；文件 sha256 与旧仓一致（逐字节相同），单测不受影响。
+- **视频死链自愈**：签名 `at_` 约 40 分钟过期后视频 403、OCS 原地死循环。加三类死链判定 + 四档兜底（`getTeacherAjax` → 注入 page world → 点 `#cur<chapterId>` → 跨域 `postMessage`），90 秒冷却、单页最多 4 次、人脸弹窗可见时跳过；`tests/video-heal.test.mjs` 22 例覆盖现场判定/冷却/避让/注入代跑。
+- **观看进度看门狗与自动监察**：`report-watch.mjs` 旁听 `/mooc-ans/multimedia/log/` 响应，连续 2 次非 200 或缺 `isPassed` 即告警（只读，不碰播放）；`auto-inspect.mjs` 按 `inspect-plan.json` 用 CDP 巡检各账号（默认 `enabled:false`，只巡检不改动）。
+- **监察产物不进仓库（纵深防御）**：`.gitignore` 加锚定根目录的 `/报告/`、`/report-watch.json*`；门禁规则 `scripts/gate-rules.json` 的 L1 同步加这两条——即使 `.gitignore` 哪天失效，隐私门禁也会在推送前拦下。
+- **隐私门禁误报修正（结构豁免）**
+  - 现象：本版打包时门禁把 `校验与说明.md` 里新增的一行哈希判成手机号（64 位十六进制里恰好有一段符合手机号形状的连续数字），退出码 1 直接把发布拦下。
+  - 根因：手机号规则要求「非数字 + `1[3-9]` + 9 位数字 + 非数字」，而 64 位十六进制哈希里几乎必然出现这种 11 位连续数字片段；校验表却是本机重算的可信产物。
+  - 修法：`scripts/gate-rules.json` 新增 `structuralExemptions`（整行匹配 `^[0-9A-F]{64}  \S+$`），`scripts/privacy-gate.mjs` 在 L2 扫描前跳过这类行并打印跳过条数；其余规则一字未动。
+  - 验证：同一批改动重跑门禁通过；正样本仍全部命中（`ghp_` 令牌、`sk-` 密钥、真实格式手机号、QQ 邮箱、`_uid=`），哈希行不再误报。
+- **`scripts/publish.ps1` 活跃度判据修正**
+  - 现象：23:00 夜间任务在**没人用电脑**时也判「本机正在使用」，连续 4 次顺延到 01:00 后放弃。
+  - 根因：判据把 `monitor/history.jsonl` 的**文件修改时间**当活跃信号，而该文件每 60 秒就被监控面板写一条巡检样本——「最近被写过」永远成立；另三条被检查的日志在新目录根本不存在。
+  - 修法：改读最后一条样本的**内容**——`browserRunning > 0` 或 `scriptActive > 0` 且样本不超过 300 秒才算忙；文件缺失、为空、样本过期一律忽略该判据。
+  - 验证：实跑一次夜间段，输出「1/6 空闲，继续」，13 个文件 / 等待扫 1322 行 / 门禁 0 命中并生成待批准包。
+- **`scripts/approve-publish.ps1` 加固**：①`origin` 必须是 `git@`/`ssh://`，否则直接退出——防退回 HTTPS 借用 gh 的全权 token；②推送失败可重跑（工作区干净且最新提交是 `release: <tag>` 时跳过 commit 直接重推）；③通知改「探 tag 判结果」（PAT 没有 Actions 权限，读 run 恒 403）。
+- **文档**：`docs/文件索引.md` 整体重算（受控文件 92 → 123、哈希表 91 → 122 行、`manifest.json` files 48 → 51 条，新增「发布自动化」类目，删掉 9 行已排除项）；`docs/教程-定时发布自动化.md` 补第 14 章（仓库搬到组织后又踩的 8 个坑）；`docs/校验与说明.md` 的 SHA256 表按合并后的文件重算；README「结构」表补监察/面板/图标/发布脚本行，版本指针改 v2.1.0。
+
+**是否需重启**：是（`server.mjs`、`face.mjs`、`monitor/monitor.mjs` 都有改动；重启后 `/health` 才报 2.1.0）。
+
+**已知缺口**：
+
+- 跨大章节跳转（7.11 播完停在「已完成当前所有任务点」，不自动进 8.1）**未修**：需要第八章末现场用 CDP 取证真实类名后再改，不猜选择器。章内跳转（8.1→8.2）正常。
+- 启动器与监察的 4 项遗留单开一版修：R1 进程枚举硬编码 `msedge.exe`（只装 Chrome 的机器枚举恒为空）、R2 WMI 被拒时静默返回空、R3 边界正则含反斜杠的理论误判、R4 路径拼写敏感（正斜杠 / 8.3 短名 / 另一份仓库副本）。
+- `mobile-monitor` 只有计划与执行手册，运行代码未实现：P1 需要以本版本为基线（它要改 `monitor/monitor.mjs`）。
+- 旧目录 `D:\OCS-AI答题包` 仅保留作回滚，尚未归档改名。
+### v2.0.1（历史）
 
 **小版本（补丁）**：只把旧目录里尚未提交的功能改动追平进新仓，不改既有接口、配置格式和启动方式，老 `config.json` 不用动。
 

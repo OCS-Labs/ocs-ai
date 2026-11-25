@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "enabled": false,
+  "_note": "监察计划：把 enabled 改为 true，并按 +08:00 填写 window.start / window.end 与 brush.at；未填写前不会自动运行。repair.enabled=true 表示窗口内允许按白名单预案自动修复（仅低风险；中风险需 allowMedium=true）。",
+  "window": {
+    "start": "",
+    "end": ""
+  },
+  "brush": {
+    "at": [],
+    "accounts": [
+      "default",
+      "accB",
+      "accC",
+      "accD"
+    ],
+    "verifySec": 60,
+    "retry": 1
+  },
+  "tickSec": 60,
+  "repair": {
+    "enabled": true,
+    "allowMedium": false,
+    "consecutiveTicks": 2,
+    "maxAttemptsPerAlert": 2,
+    "cooldownSec": 900
+  },
+  "report": {
+    "autoOnEnd": true
+  }
+}

@@ -8,6 +8,7 @@
 
 - **执行手册（以此为准）：[EXECUTION.md](EXECUTION.md)**
 - 背景方案（v1，部分假设已被取代）：[PLAN.md](PLAN.md)
+- 任务历史与待办报告：[TASK-REPORT.md](TASK-REPORT.md)
 
 ## 已定决策
 

@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
+import net from 'node:net'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PKG = path.resolve(here, '..')
@@ -68,6 +69,7 @@ function loadAccounts() {
         id: String(a.id),
         label: a.label ? String(a.label) : ('账号 ' + a.id),
         url: a.url ? String(a.url) : '',
+        cdpPort: Number(a.cdpPort) > 0 ? Number(a.cdpPort) : 0,
         enabled: a.enabled !== false
       })
     }
@@ -94,11 +96,12 @@ function discoverProfiles() {
       id, profileName,
       label: acc ? acc.label : (id === DEFAULT_ACCOUNT ? '默认账号' : ('账号 ' + id)),
       url: acc ? acc.url : '',
+      cdpPort: acc ? (acc.cdpPort || 0) : 0,
       configured: !!acc
     }
   })
 }
-const SCRIPT_FALLBACK = path.join(PKG, 'OCS-5.5.2-鱼鱼版.user.js')
+const SCRIPT_FALLBACK = path.join(PKG, 'OCS-5.6.1-鱼鱼版.user.js')
 // 脚本文件可能在升级后改名（如 OCS-5.8.0-鱼鱼版.user.js）。每次采集都重新扫描 PKG 下的 OCS-*.user.js，
 // 取「版本号最高，其次 mtime 最新」的一个；扫不到再退回固定文件名。这样换版本号不需要改监控代码。
 function resolveScriptFile() {
@@ -117,7 +120,7 @@ function resolveScriptFile() {
   } catch {}
   if (best) return best
   const st = statSafe(SCRIPT_FALLBACK)
-  return { path: SCRIPT_FALLBACK, name: path.basename(SCRIPT_FALLBACK), score: 0, stat: st, version: '5.5.2' }
+  return { path: SCRIPT_FALLBACK, name: path.basename(SCRIPT_FALLBACK), score: 0, stat: st, version: '5.6.1' }
 }
 const STARTUP_DIR = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
 
@@ -238,6 +241,22 @@ async function collectFace() {
   }
 }
 
+// ---------- 2.6 观看进度上报（/api/report-watch） ----------
+// 学习通播放器每约 60 秒 POST 一次 multimedia/log；连续 2 次非 200/无 isPassed 就说明
+// 这段观看没入账（403 弹窗「视频播放异常」正是这个分支）。中继侧 report-watch.mjs 旁听 CDP 得出。
+async function collectWatch() {
+  try {
+    const r = await fetch(RELAY + '/api/report-watch', { signal: AbortSignal.timeout(4000) })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    const j = await r.json()
+    markSource('watch', true)
+    return { ok: true, data: j }
+  } catch (e) {
+    markSource('watch', false, e && e.message)
+    return { ok: false, data: null, error: (e && e.message) || 'unavailable' }
+  }
+}
+
 // ---------- 3. usage.log：费用聚合 + 全量答题记录索引 ----------
 const ANS_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) answer (\S+) (\d+) (\d+)ms ~¥([\d.]+) \[([^\]]+)\]( (?:\[[a-z]+\] )*)q="([\s\S]*)"\s*->\s*([\s\S]*)$/
 const answers = []        // 全量答题记录（按时间升序）
@@ -303,6 +322,10 @@ function collectOneBrowser(meta) {
   return {
     ...meta,
     dir, locked, lockErr,
+    // Edge 158 实测不在 profile 目录里留 lockfile/SingletonLock（运行中也没有），
+    // 所以「锁文件」不是可靠信号；端口探活（probeCdpPorts）会把 locked 补正。
+    lockedVia: locked ? 'lockfile' : '',
+    portOpen: meta.cdpPort ? null : undefined,
     hist: statSafe(path.join(dir, 'Default', 'History')),
     prefs: statSafe(path.join(dir, 'Default', 'Preferences')),
     lock: statSafe(path.join(dir, 'lockfile')),
@@ -314,6 +337,29 @@ function collectOneBrowser(meta) {
 // 返回数组：default 在前，其余按目录名。单个账号读失败不影响其它账号。
 function collectBrowsers() {
   return discoverProfiles().map(collectOneBrowser)
+}
+
+function tcpProbe(port, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port })
+    let done = false
+    const finish = (ok) => { if (done) return; done = true; try { sock.destroy() } catch {}; resolve(ok) }
+    sock.setTimeout(timeoutMs)
+    sock.once('connect', () => finish(true))
+    sock.once('timeout', () => finish(false))
+    sock.once('error', () => finish(false))
+  })
+}
+
+// 实测依据：debugging 端口只有浏览器真在跑才监听，比 lockfile 可靠得多。
+// 结果写回 b.locked / b.lockedVia / b.portOpen，后续 evalRules 与快照直接用。
+async function probeCdpPorts(browsers) {
+  await Promise.all(browsers.filter((b) => b.cdpPort > 0).map(async (b) => {
+    const ok = await tcpProbe(b.cdpPort)
+    b.portOpen = ok
+    if (ok) { b.locked = true; b.lockedVia = 'cdp:' + b.cdpPort }
+  }))
+  return browsers
 }
 
 // ---------- 5. 用户脚本 ----------
@@ -463,6 +509,19 @@ function evalRules(ctx) {
     }
   }
 
+  // ---- 观看进度上报失败（report-watch）----
+  // 连续 2 次 403/无 isPassed：这段时间观看时长不入账 → 任务点永远差几分钟，刷新补不回、只能重放
+  const watch = ctx.watch
+  const wAccts = watch && watch.ok && watch.data && watch.data.watch && watch.data.watch.accounts
+    ? Object.values(watch.data.watch.accounts) : []
+  for (const a of wAccts) {
+    if (!a || !a.alert) continue
+    add('report_failed:' + a.port, 'high', '观看进度上报失败 · ' + (a.account || a.port),
+      '已连续 ' + (a.alert.count || 2) + ' 次上报失败（HTTP ' + (a.alert.status || '?') + '）：'
+      + String(a.alert.snippet || '').slice(0, 200)
+      + ' —— 这段时间的观看时长不会入账，立刻重载/重开该账号浏览器重新播放，别继续白播')
+  }
+
   const nextKeys = new Set(out.map((a) => a.key))
   for (const k of [...alertState.keys()]) if (!nextKeys.has(k)) alertState.delete(k)
   const enriched = out.map((a) => {
@@ -491,14 +550,15 @@ function loadAlertState() {
 }
 
 // ---------- 组装快照 ----------
-const COMPONENT_TYPES = { relay: 'AI 中继器', browser: '浏览器', script: '用户脚本', task: '计划任务', autostart: '开机自启项', face: '人脸核验' }
+const COMPONENT_TYPES = { relay: 'AI 中继器', browser: '浏览器', script: '用户脚本', task: '计划任务', autostart: '开机自启项', face: '人脸核验', report: '观看进度上报' }
 
 function buildSnapshot(ctx) {
   const now = Date.now()
-  const { relay, debug, face, usage, browser, browsers, script, watchdog, startup } = ctx
+  const { relay, debug, face, usage, browser, browsers, script, watchdog, startup, watch } = ctx
   const health = sourceHealth.get('relay') || {}
   const debugH = sourceHealth.get('debug') || {}
   const faceH = sourceHealth.get('face') || {}
+  const watchH = sourceHealth.get('watch') || {}
   const usageH = sourceHealth.get('usage') || {}
   const components = []
 
@@ -532,13 +592,18 @@ function buildSnapshot(ctx) {
       status: running ? 'running' : (b.profileExists ? 'stopped' : 'unavailable'),
       statusText: running ? '运行中' : (b.profileExists ? '未运行' : '不可用'),
       detail: running
-        ? ('profile ' + b.profileName + ' 独占锁被持有（Edge 正在用该 profile' + acctTag + '）')
-        : ('profile ' + b.profileName + ' 锁可写，说明浏览器未在此 profile 运行'),
+        ? (b.lockedVia && b.lockedVia.startsWith('cdp:')
+          ? ('调试端口 ' + b.cdpPort + ' 在线，说明 Edge 正在用 profile ' + b.profileName + acctTag)
+          : ('profile ' + b.profileName + ' 独占锁被持有（Edge 正在用该 profile' + acctTag + '）'))
+        : (b.cdpPort
+          ? ('调试端口 ' + b.cdpPort + ' 未监听、profile 锁也没被占，说明该账号浏览器没开' + acctTag)
+          : ('profile ' + b.profileName + ' 锁可写，说明浏览器未在此 profile 运行' + acctTag)),
       metrics: {
         '账号': b.id,
         'profile': b.profileName,
-        '窗口活性': running ? '已锁定 profile' : '未锁定',
-        'profile 锁文件': b.lock.exists ? ('存在 · ' + isoLocal(b.lock.mtime)) : '缺失',
+        '窗口活性': running ? ('已确认（' + (b.lockedVia === 'lockfile' ? 'profile 锁' : b.lockedVia) + '）') : '未运行',
+        '调试端口': b.cdpPort ? (b.cdpPort + (b.portOpen === true ? ' 在线' : (b.portOpen === false ? ' 未监听' : ' 未知'))) : '—',
+        'profile 锁文件': b.lock.exists ? ('存在 · ' + isoLocal(b.lock.mtime)) : ('缺失（Edge 158 即使运行中也不写，故按端口判定）'),
         '浏览历史更新': b.hist.exists ? isoLocal(b.hist.mtime) : '—',
         '篡改猴存储': b.tmMtime ? isoLocal(b.tmMtime) : '—'
       },
@@ -652,6 +717,45 @@ function buildSnapshot(ctx) {
       updatedAt: (last && last.ts) || faceH.lastOkAt || null
     })
   }
+  // 观看进度上报：连续失败 = 这段观看时长不入账（任务点永远差一截，刷新也补不回）
+  {
+    const w = watch && watch.ok && watch.data ? (watch.data.watch || null) : null
+    const list = w && w.accounts ? Object.values(w.accounts) : []
+    const bad = list.filter((a) => a && a.alert)
+    const okList = list.filter((a) => a && a.status === 'ok')
+    let status = 'unavailable', statusText = '不可用'
+    if (w) {
+      if (!list.length) { status = 'idle'; statusText = '没有带调试端口的账号' }
+      else if (bad.length) { status = 'running'; statusText = '上报失败：' + bad.map((a) => a.account || a.port).join('、') }
+      else if (okList.length) { status = 'running'; statusText = '上报正常' }
+      else { status = 'idle'; statusText = '等待上报' }
+    }
+    const sumOk = list.reduce((n, a) => n + (a.totalOk || 0), 0)
+    const sumBad = list.reduce((n, a) => n + (a.totalBad || 0), 0)
+    const seenList = list.filter((a) => a.lastSeenAt).sort((x, y) => new Date(y.lastSeenAt) - new Date(x.lastSeenAt))
+    const lastAcc = seenList[0] || null
+    const metrics = {}
+    for (const a of list) {
+      const key = (a.account || '?') + ' (' + a.port + ')'
+      if (a.alert) metrics[key] = '连续 ' + a.alert.count + ' 次失败 · HTTP ' + (a.alert.status || '?') + ' · ' + String(a.alert.snippet || '').slice(0, 40)
+      else if (a.error) metrics[key] = '连不上 CDP · ' + String(a.error).slice(0, 60)
+      else if (a.status === 'ok') metrics[key] = '成功 ' + (a.totalOk || 0) + ' / 失败 ' + (a.totalBad || 0) + ' · isPassed=' + String(a.lastIsPassed)
+      else metrics[key] = '还没有上报记录'
+    }
+    components.push({
+      id: 'watch', name: '观看进度上报', type: 'report', typeLabel: COMPONENT_TYPES.report,
+      status, statusText,
+      detail: w
+        ? ('旁听 CDP 的 multimedia/log 响应 · 累计成功 ' + sumOk + ' / 失败 ' + sumBad
+          + (lastAcc ? (' · 最近一次 ' + (lastAcc.account || lastAcc.port) + ' ' + isoLocal(new Date(lastAcc.lastSeenAt)) + '（' + (lastAcc.lastStatus || '?') + '，isPassed=' + String(lastAcc.lastIsPassed) + '）') : '')
+          + (bad.length ? (' · ' + bad.map((a) => (a.account || a.port) + ' 已连续 ' + a.alert.count + ' 次失败').join('，') + '，这段时间的观看时长不会入账') : ''))
+        : ('读不到 /api/report-watch（' + (watchH.lastError || (watch && watch.error) || '中继可能还没重启加载新代码') + '）'),
+      metrics,
+      cost: { today: null, total: null, note: '旁听 CDP 响应，不产生费用' },
+      updatedAt: w && w.updatedAt ? new Date(w.updatedAt).getTime() : null
+    })
+  }
+
   const recent = debug.ok && debug.data && Array.isArray(debug.data.items) ? debug.data.items.slice(-12).reverse() : []
   // 已登记账号（来自 accounts.json）：供前端「打开独立浏览器」按钮使用；与 discovered profiles 可能不同（配置了但还没开过浏览器）
   const registeredAccounts = [...loadAccounts().values()].map((a) => ({ id: a.id, label: a.label }))
@@ -686,6 +790,18 @@ function buildSnapshot(ctx) {
           notify: face.data.notify || {}
         }
       : { ok: false, error: (face && face.error) || '人脸状态不可用', lastOkAt: faceH.lastOkAt || null },
+    reportWatch: watch && watch.ok && watch.data && watch.data.watch
+      ? {
+          ok: true,
+          updatedAt: watch.data.watch.updatedAt || null,
+          accounts: Object.values(watch.data.watch.accounts || {}).map((a) => ({
+            account: a.account, port: a.port, status: a.status,
+            consecutiveBad: a.consecutiveBad, totalOk: a.totalOk, totalBad: a.totalBad,
+            lastStatus: a.lastStatus, lastIsPassed: a.lastIsPassed, lastSnippet: a.lastSnippet,
+            lastSeenAt: a.lastSeenAt, alert: a.alert || null, error: a.error || null
+          }))
+        }
+      : { ok: false, error: (watch && watch.error) || (watch && watch.data && watch.data.reason) || 'report-watch 不可用', lastOkAt: watchH.lastOkAt || null },
     live: { debugOk: debug.ok, debugLastOkAt: debugH.lastOkAt || null, answers: recent },
     alerts: activeAlerts,
     alertRules: RULES,
@@ -786,9 +902,9 @@ let browserDownSince = 0
 const browserDownSinceMap = new Map()   // account id -> 首次发现该账号浏览器掉线的时间
 
 async function tickOnce() {
-  const [relay, debug, face] = await Promise.all([collectRelay(), collectDebug(), collectFace()])
+  const [relay, debug, face, watch] = await Promise.all([collectRelay(), collectDebug(), collectFace(), collectWatch()])
   const usage = parseAnswers(false)
-  const browsers = collectBrowsers()
+  const browsers = await probeCdpPorts(collectBrowsers())
   const browser = browsers[0] || { locked: false, profileExists: false }
   const script = collectScript(browsers)
   const watchdog = collectWatchdog()
@@ -816,7 +932,7 @@ async function tickOnce() {
   const recentErrors = recentSlice.filter((a) => !a.ok).length
 
   evalRules({
-    relay, face, usageOk: usage.ok, todayCost: usage.ok ? usage.agg.todayCost : 0,
+    relay, face, watch, usageOk: usage.ok, todayCost: usage.ok ? usage.agg.todayCost : 0,
     browserOk: browsers.some((b) => b.locked), browserExists: browsers.some((b) => b.profileExists), browserDownSince,
     browsers, browserDownSinceMap: downSince,
     scriptActive: scriptIdleMs < 600000, scriptIdleMs, watchdogOk,
@@ -832,7 +948,7 @@ async function tickOnce() {
     totalCount: usage.ok ? usage.agg.totalCount : 0
   })
 
-  latest = buildSnapshot({ relay, debug, face, usage, browser, browsers, script, watchdog, startup })
+  latest = buildSnapshot({ relay, debug, face, watch, usage, browser, browsers, script, watchdog, startup })
   tick++
   const payload = 'data: ' + JSON.stringify(latest) + '\n\n'
   for (const res of clients) { try { res.write(payload) } catch {} }

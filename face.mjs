@@ -49,13 +49,14 @@ export function pickFaceTarget(list) {
 
 // ---------- 最小 WebSocket 客户端（CDP 只能用 WS 调 Runtime/Page/Network） ----------
 
-class CdpSession {
+export class CdpSession {
   constructor(socket) {
     this.socket = socket
     this.buf = Buffer.alloc(0)
     this.fragments = []
     this.nextId = 1
     this.pending = new Map()
+    this.listeners = new Set()
     this.dead = false
     socket.on('data', (d) => this._onData(d))
     socket.on('error', () => this._failAll('socket error'))
@@ -160,9 +161,24 @@ class CdpSession {
           if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)))
           else p.resolve(msg.result)
         }
-        // CDP 事件推送（msg.method）本模块不需要
+        else if (msg && msg.method) {
+          // CDP 事件推送：交给订阅者（进度上报探针需要 Network.responseReceived）
+          for (const fn of this.listeners) { try { fn(msg) } catch {} }
+        }
       }
     }
+  }
+
+  onEvent(fn) {
+    this.listeners.add(fn)
+    return () => this.listeners.delete(fn)
+  }
+
+  close() {
+    this.dead = true
+    try { this._writeFrame(0x8, Buffer.alloc(0)) } catch {}
+    try { this.socket.end() } catch {}
+    this._failAll('主动关闭')
   }
 
   call(method, params = {}, timeoutMs = CDP_TIMEOUT) {

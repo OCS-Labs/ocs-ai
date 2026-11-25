@@ -38,26 +38,45 @@ if (-not $Force) {
     $busy = $false
     $why = @()
 
+    # 判据 A：Edge 带着本项目的 profile 在跑（浏览器开着，可能在播放或答题）
     $edge = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue
-    foreach ($p in $edge) {
-        if ($p.CommandLine -and $p.CommandLine -match 'browser-profile') {
+    foreach ($proc in $edge) {
+        if ($proc.CommandLine -and $proc.CommandLine -match 'browser-profile') {
             $busy = $true
-            $why += "msedge 带 browser-profile 参数 (PID $($p.ProcessId))"
+            $why += "msedge 带 browser-profile 参数 (PID $($proc.ProcessId))"
         }
     }
 
-    $recentFiles = @()
-    foreach ($f in @("monitor\usage.log", "monitor\history.jsonl", "relay.log", "server.log")) {
-        $p = Join-Path $root $f
-        if (Test-Path $p) { $recentFiles += Get-Item $p }
-    }
-    if ($recentFiles.Count -gt 0) {
-        $latest = ($recentFiles | Sort-Object LastWriteTime -Descending)[0]
-        $ageMin = ([DateTime]::Now - $latest.LastWriteTime).TotalMinutes
-        if ($ageMin -lt 15) {
-            $busy = $true
-            $why += "中继日志 $($latest.Name) 距上次写入 $([math]::Round($ageMin,1)) 分钟"
+    # 判据 B：读监控服务自己算好的活跃度（monitor\history.jsonl 每约 60 秒一条样本）
+    #   browserRunning = Edge profile 被锁的账号数；scriptActive = 10 分钟内有过脚本动作
+    #   注意：这个文件每分钟都会被写一次，所以绝不能拿「文件被写过」当活跃信号，只看样本内容。
+    $hist = Join-Path $root "monitor\history.jsonl"
+    if (Test-Path $hist) {
+        $lastLine = Get-Content $hist -Tail 1 -ErrorAction SilentlyContinue
+        if ($lastLine) {
+            try {
+                $sample = $lastLine | ConvertFrom-Json
+                $ageSec = ([DateTimeOffset]::Now.ToUnixTimeMilliseconds() - [int64]$sample.t) / 1000
+                if ($ageSec -ge 0 -and $ageSec -le 300) {
+                    if ([int]$sample.browserRunning -gt 0) {
+                        $busy = $true
+                        $why += ("monitor 报告有账号浏览器在跑（" + [int]$sample.browserRunning + " 个，" + [math]::Round($ageSec, 0) + " 秒前采样）")
+                    }
+                    if ([int]$sample.scriptActive -gt 0) {
+                        $busy = $true
+                        $why += ("monitor 报告 10 分钟内有脚本动作（" + [math]::Round($ageSec, 0) + " 秒前采样）")
+                    }
+                } else {
+                    Write-Host ("- monitor 样本已过期（" + [math]::Round($ageSec, 0) + " 秒前），忽略这条判据")
+                }
+            } catch {
+                Write-Host "- monitor 样本解析失败，忽略这条判据"
+            }
+        } else {
+            Write-Host "- monitor\history.jsonl 为空，忽略这条判据"
         }
+    } else {
+        Write-Host "- 没有 monitor\history.jsonl（监控服务没跑起来），忽略这条判据"
     }
 
     if ($busy) {
@@ -199,7 +218,7 @@ $summary.Add("## 二、门禁结果")
 $summary.Add("")
 $summary.Add("- 隐私门禁：通过（0 命中），明细见 gate.log")
 $summary.Add("- 版本一致性：通过（manifest.json = docs/CHANGELOG.md 首段 = $version）")
-$summary.Add("- 单测：本次是否有 .mjs 改动由 approve 阶段复核；有则云端会跑 tests/*.test.mjs（三个单测逐个跑）")
+$summary.Add("- 单测：本次是否有 .mjs 改动由 approve 阶段复核；有则云端会跑 tests/*.test.mjs（tests 下所有 .test.mjs 逐个跑）")
 $summary.Add("")
 $summary.Add("## 三、改动清单")
 $summary.Add("")

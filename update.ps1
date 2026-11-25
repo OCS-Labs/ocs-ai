@@ -51,6 +51,7 @@ try {
     Write-Host '2. 覆盖程序文件' -ForegroundColor Cyan
     $files = @('server.mjs', 'manifest.json', 'check.ps1', 'settings.ps1', 'uninstall.ps1',
                'install.ps1', 'install-silent.ps1', 'README.md', '校验与说明.md', 'AGENTS.md',
+               'mailer.mjs', 'face.html', 'face.mjs',
                '使用教程.md', '使用教程.pdf', '题库配置.txt', 'LICENSE', 'docs/CHANGELOG.md', 'docs/文件索引.md',
                'start.cmd', 'start-hidden.vbs', 'watchdog.vbs',
                '安装.cmd', '静默安装.cmd', '自检.cmd', '调整设置.cmd', '卸载.cmd',

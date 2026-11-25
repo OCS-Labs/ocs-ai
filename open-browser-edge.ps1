@@ -8,6 +8,7 @@ param(
     [string]$WindowSize = '',
     [string]$WindowPos = '',
     [switch]$ClearLogin,
+    [switch]$KillProfile,
     [switch]$Yes
 )
 $ErrorActionPreference = 'Continue'
@@ -42,6 +43,9 @@ if (-not $acc -and $Account -ne 'default') {
 $profileName = if ($Account -and $Account -ne 'default') { 'browser-profile-edge-' + $Account } else { 'browser-profile-edge' }
 $profileDir = Join-Path $here $profileName
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
+# 匹配命令行里的 profile 路径必须带边界：否则 browser-profile-edge 会前缀命中
+# browser-profile-edge-accB / -accC / -accD，-KillProfile 就会把其它账号的浏览器一起关掉。
+$profileRe = [regex]::Escape($profileDir) + '(?=["\\\s]|$)'
 
 # ---------- URL 优先级：-Url > 位置参数 > accounts.json.url > boot-url-<账号>.local.txt > boot-url.local.txt > boot-url-<账号>.txt > boot-url.txt > 默认首页 ----------
 # .local.txt 是给「真实课程 URL（含 enc/cpi）」用的：已被 .gitignore 忽略，不会把课程参数提交进 git。
@@ -138,6 +142,70 @@ if ($DryRun) {
     exit 0
 }
 
+# ---------- -KillProfile：只关掉这个账号的旧浏览器（清空调试端口），不动登录态 ----------
+# 为什么需要它：--remote-debugging-port 只对「全新浏览器进程」生效。该 profile 还有旧窗口时，
+# 新进程会把网址「转交」给旧进程、自己开几秒端口后退出 —— 端口随它一起消失，
+# 于是出现「脚本说 cdp up、你去 version 却是拒绝连接」的假成功。
+function Get-ProfileEdgeProc {
+    try {
+        return @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction Stop |
+            Where-Object { $_.CommandLine -and [regex]::IsMatch($_.CommandLine, $profileRe, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase) })
+    } catch { return @() }
+}
+function Test-CdpAlive([int]$p) {
+    if ($p -le 0) { return $false }
+    try {
+        $r = Invoke-WebRequest -Uri ('http://127.0.0.1:' + $p + '/json/version') -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        return ($r.StatusCode -eq 200)
+    } catch { return $false }
+}
+if ($KillProfile) {
+    $p0 = @(Get-ProfileEdgeProc)
+    if ($p0.Count -gt 0) {
+        Write-Host ('-KillProfile：正在关闭账号「' + $Account + '」的旧浏览器（' + $p0.Count + ' 个进程）…') -ForegroundColor Yellow
+        foreach ($p in $p0) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 300
+            $left = @(Get-ProfileEdgeProc)
+            if ($left.Count -eq 0) { break }
+            foreach ($p in $left) { try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {} }
+        }
+    } else {
+        Write-Host '-KillProfile：没有枚举到该账号的 Edge 进程（系统可能不允许枚举，改用调试端口确认）' -ForegroundColor Gray
+    }
+    # 兜底：枚举不到进程时，按调试端口的监听者关掉
+    if ($cdpPort -gt 0 -and (Test-CdpAlive $cdpPort)) {
+        try {
+            $conn = @(Get-NetTCPConnection -LocalPort $cdpPort -State Listen -ErrorAction Stop)[0]
+            if ($conn -and $conn.OwningProcess) {
+                Write-Host ('  调试端口 ' + $cdpPort + ' 仍被 PID ' + $conn.OwningProcess + ' 占用，结束它…') -ForegroundColor Yellow
+                Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+        for ($k = 0; $k -lt 15; $k++) {
+            Start-Sleep -Milliseconds 300
+            if (-not (Test-CdpAlive $cdpPort)) { break }
+        }
+    }
+    if ($cdpPort -gt 0 -and (Test-CdpAlive $cdpPort)) {
+        Write-Host ('-KillProfile 失败：调试端口 ' + $cdpPort + ' 仍在监听，请手动关掉该账号的浏览器窗口后再启动。') -ForegroundColor Red
+        Write-LaunchLog ('kill-profile failed, cdp ' + $cdpPort + ' still alive')
+        exit 1
+    }
+    # 结论只在「真的关掉了进程」或「端口确认已释放」时才报绿：
+    # 两者都不成立（没枚举到进程 + 该账号没配调试端口）时什么也没验证，报绿就是假成功。
+    if ($p0.Count -gt 0) {
+        Write-Host ('-KillProfile：已关闭 ' + $p0.Count + ' 个旧进程，可以干净启动。') -ForegroundColor Green
+        Write-LaunchLog 'profile browser killed (KillProfile)'
+    } elseif ($cdpPort -gt 0) {
+        Write-Host ('-KillProfile：没有枚举到进程；调试端口 ' + $cdpPort + ' 未监听，判定无旧窗口，可以干净启动。') -ForegroundColor Green
+        Write-LaunchLog ('no proc, cdp ' + $cdpPort + ' not listening (KillProfile)')
+    } else {
+        Write-Host '-KillProfile：既没有枚举到该账号的进程，该账号也没有配置调试端口，无法自动确认旧窗口是否已关。若启动后端口异常，请手动关掉该账号的浏览器窗口再重试。' -ForegroundColor Yellow
+        Write-LaunchLog 'kill-profile unverified (no proc, no cdp port)'
+    }
+}
+
 # ---------- -ClearLogin：切换账号前把该 profile 的登录态清干净 ----------
 # 要点：① 必须先关掉这个 profile 的浏览器，否则 Edge 退出时会把内存里的 cookie 写回来；
 #       ② 只删 Cookies / Login Data / Web Data，扩展（篡改猴）和题库配置不动；
@@ -154,7 +222,7 @@ if ($ClearLogin) {
         $list = @()
         try {
             $list = @(Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction Stop |
-                Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($profileDir, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+                Where-Object { $_.CommandLine -and [regex]::IsMatch($_.CommandLine, $profileRe, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase) })
         } catch { $list = @() }
         return $list
     }
@@ -350,14 +418,17 @@ if ($cdpPort -gt 0 -and -not $cdpWasUp) {
         Start-Sleep -Milliseconds 1000
         if (Test-CdpUp $cdpPort) { $ok = $true; break }
     }
+    # 二次复验：旧进程还在时，新进程会「转交网址 + 自己退出」，它开的端口只存在一两秒，
+    # 第一次探测很容易撞上这个假成功窗口 —— 等 2 秒再看一眼，端口没了就按失败处理。
+    if ($ok) { Start-Sleep -Seconds 2; $ok = Test-CdpUp $cdpPort }
     if ($ok) {
-        Write-Host ('调试端口 ' + $cdpPort + ' 已就绪。') -ForegroundColor Green
-        Write-LaunchLog ('cdp up on ' + $cdpPort)
+        Write-Host ('调试端口 ' + $cdpPort + ' 已就绪（2 秒后复验仍在线）。') -ForegroundColor Green
+        Write-LaunchLog ('cdp up on ' + $cdpPort + ' (re-verified after 2s)')
     } else {
-        $msg = '调试端口 ' + $cdpPort + ' 没起来：该账号的浏览器此前已经在运行，新进程只是把网址转交给了旧进程，' +
-               '--remote-debugging-port 不会作用到旧进程上。要让它生效，请把这个账号的浏览器窗口全部关掉，' +
-               '再从托盘点一次「独立浏览器' + $(if ($Account -eq 'default') { '' } else { ' · ' + $Account }) + '」。'
+        $msg = '调试端口 ' + $cdpPort + ' 没起来，或者起来后立刻消失：该账号的浏览器此前已经在运行，新进程只是把网址转交给了旧进程，' +
+               '--remote-debugging-port 不会作用到旧进程上，端口会随那个「转交者」一起退出。' +
+               '解决办法：加 -KillProfile 再跑一次（先清掉该账号旧窗口），或者手动把这个账号的浏览器窗口全部关掉后重开。'
         Write-Host $msg -ForegroundColor Yellow
-        Write-LaunchLog ('cdp ' + $cdpPort + ' NOT up — profile already in use, close the browser first')
+        Write-LaunchLog ('cdp ' + $cdpPort + ' NOT up or vanished — profile already in use; retry with -KillProfile')
     }
 }

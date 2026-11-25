@@ -47,7 +47,12 @@ if (-not (Test-Path $accFile)) {
         Add-Line '有端口没开。最常见原因：这个账号的浏览器窗口此前已经在运行，'
         Add-Line '后来才用新参数启动，新进程只是把网址转交给了旧进程，调试端口不会开。'
         Add-Line ''
-        Add-Line '解决：把这个账号的浏览器窗口【全部关掉】（任务栏上也别剩），'
+        Add-Line '解决 1（推荐，一条命令关干净再启动）：'
+        Add-Line '      powershell -NoProfile -ExecutionPolicy Bypass -File .\open-browser-edge.ps1 -Account accD -KillProfile'
+        Add-Line '      把 accD 换成上面显示端口未监听的那个账号；-KillProfile 会先精确杀掉该账号 profile 的'
+        Add-Line '      所有 msedge 进程（含端口占用者）再启动，启动后还会隔 2 秒复验端口是否真的还在。'
+        Add-Line ''
+        Add-Line '解决 2（手动）：把这个账号的浏览器窗口【全部关掉】（任务栏上也别剩），'
         Add-Line '      再从右下角托盘点一次对应账号。'
     } else {
         Add-Line '全部正常，两个账号都能被中继识别到。'

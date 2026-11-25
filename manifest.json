@@ -1,6 +1,6 @@
 {
   "name": "OCS-AI答题包",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "kind": "local-openai-compatible-answerer",
   "description": "本地 AI 答题中继：网课脚本的「自定义题库」指向它，题目转给 DeepSeek 取答案。",
   "platform": "windows-x64",
@@ -56,7 +56,7 @@
   },
   "files": {
     "LICENSE": "",
-    "OCS-5.5.2-鱼鱼版.user.js": "篡改猴用户脚本本体",
+    "OCS-5.6.1-鱼鱼版.user.js": "篡改猴用户脚本本体",
     "README.md": "说明",
     "check.ps1": "自检",
     "docs/CHANGELOG.md": "更新记录（从 README 拆出）",
@@ -102,12 +102,15 @@
     "config.json": "运行时生成（含 Key，不打包）",
     "cache.json": "运行时生成（题库缓存，不打包）",
     "blank-map.json": "运行时生成（填空空数记忆，不打包）",
-    "usage.log": "运行时生成（不打包）"
+    "usage.log": "运行时生成（不打包）",
+    "mailer.mjs": "QQ 邮箱发信（零依赖 SMTP；人脸二维码作为内嵌图 + 附件）",
+    "face.html": "人脸二维码管理页（/face.html）",
+    "face.mjs": "超星人脸二维码 CDP 抓取（零依赖）"
   },
   "browserSetup": {
     "requiresUserscriptManager": "Tampermonkey（篡改猴）",
     "requiresDeveloperMode": true,
-    "userscriptToInstall": "OCS-5.5.2-鱼鱼版.user.js",
+    "userscriptToInstall": "OCS-5.6.1-鱼鱼版.user.js",
     "questionBankJsonFile": "题库配置.txt"
   }
 }

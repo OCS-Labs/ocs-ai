@@ -20153,12 +20153,27 @@ self.onmessage = function (e) {
         return index > currentIndex && info.unFinishCount > 0;
       });
       if (!next_chapter) {
+        const remain = chapters.filter((info) => info.unFinishCount > 0);
+        if (remain.length > 0) {
+          const names = remain.slice(0, 3).map((info) => {
+            var _a3, _b2;
+            return (((_a3 = info.element) == null ? void 0 : _a3.textContent) || ((_b2 = info.element) == null ? void 0 : _b2.title) || "").trim().slice(0, 24) || "未命名章节";
+          }).join("、");
+          const content = "当前页任务点已完成，但全书还有 " + remain.length + " 个章节存在未完成任务点（" + names + "），自动跳转已暂停。若本课要求人脸识别，请用手机超星 APP 扫码完成人脸采集；完成后脚本会自动继续。";
+          lib.$message.warn({ content, duration: 0 });
+          $console.warn(content);
+          CommonProject.scripts.settings.methods.notificationBySetting(content, {
+            duration: 0,
+            extraTitle: "超星学习通学习脚本"
+          });
+          return;
+        }
         const content = "全部任务点已完成！";
-        lib.$modal.alert({ content });
         CommonProject.scripts.settings.methods.notificationBySetting(content, {
           duration: 0,
           extraTitle: "超星学习通学习脚本"
         });
+        $msgwc.info({ content, duration: 30 });
         return;
       }
       (_b = next_chapter == null ? void 0 : next_chapter.element) == null ? void 0 : _b.click();
@@ -20718,7 +20733,7 @@ self.onmessage = function (e) {
   // 且元素自身盒子大于 10x10。
   // 版本探针：DOM 属性对页面与远程调试（CDP）都可见，用来确认「页面上跑着的确实是这一版脚本」，
   // 免得只能靠「存储里是新版」这种间接证据去猜。
-  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.1"); } catch (e) {}
+  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.1+g1"); } catch (e) {}
   function isFacePopupShown(el) {
     if (!el || el.nodeType !== 1) return false;
     const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
@@ -27116,3 +27131,527 @@ const infos = GM_info;
   setTimeout(() => { scan().catch(() => {}); }, 3000);
 })();
 /* ================= 图片题识别结束 ================= */
+
+/* ================= 视频死链自愈（签名 URL 过期/403 → 自动重取播放地址） =================
+ * 背景：超星视频地址带 at_/ak_/ad_ 签名，签发后有效期约 40 分钟。OCS 拿到 403 不会重新取地址，
+ *       只会对同一个死链反复 play()（日志：即将播放 → 视频开始播放 → AbortError），永远卡住。
+ * 做法：本块不依赖 OCS 内部符号，独立监听 <video>。判定死链后让页面重新拉一次章节卡片
+ *       （等价于点一下左栏当前章节），播放地址随之换新。人脸二维码等待扫码期间不自愈。
+ * 注意：篡改猴把脚本跑在隔离世界，页面的 window.getTeacherAjax 在这里通常看不到，
+ *       所以走「注入 page world 小脚本 → 用 document 属性回报执行结果」的桥，失败再点目录项。
+ * 限制：单页最多 MAX_HEALS 次、两次间隔 >= COOLDOWN_MS，判定有阈值，宁可少救不可乱刷。
+ */
+(function () {
+  'use strict';
+  if (window.__yuyuVideoHealInstalled) return;
+  window.__yuyuVideoHealInstalled = true;
+
+  var COOLDOWN_MS = 90000;
+  var MAX_HEALS = 4;
+  var FAIL_WINDOW_MS = 120000;
+  var FAIL_THRESHOLD = 3;
+  var STALL_MS = 180000;
+  var SCAN_MS = 4000;
+  var MARK_ATTR = 'data-yuyu-heal-at';
+
+  var healState = { heals: 0, lastHealAt: 0, lastReason: '', attempts: 0, skippedFace: 0, nextHealAt: 0, lastVia: '' };
+  window.__yuyuVideoHeal = healState;
+
+  var seen = new WeakSet();
+  var fails = new WeakMap();
+  var marks = new WeakMap();
+
+  function log() {
+    try {
+      var args = Array.prototype.slice.call(arguments);
+      args.unshift('[yuyu] 视频死链自愈:');
+      console.warn.apply(console, args);
+    } catch (e) {}
+  }
+
+  function topWin() { try { return window.top; } catch (e) { return window; } }
+
+  function topHref() {
+    try { return topWin().location.href; } catch (e) { try { return location.href; } catch (e2) { return ''; } }
+  }
+
+  function pageParams() {
+    var href = topHref();
+    if (!/mycourse\/studentstudy/.test(href)) return null;
+    var u;
+    try { u = new URL(href); } catch (e) { return null; }
+    var g = function (k) { return u.searchParams.get(k) || ''; };
+    var courseId = g('courseId') || g('courseid');
+    var clazzid = g('clazzid') || g('clazzId');
+    var chapterId = g('chapterId') || g('chapterid') || g('knowledgeId');
+    if (!courseId || !clazzid || !chapterId) return null;
+    return { courseId: courseId, clazzid: clazzid, chapterId: chapterId };
+  }
+
+  function shownIn(doc, el) {
+    try {
+      var win = doc.defaultView;
+      if (win) {
+        var st = win.getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+      }
+      var r = el.getBoundingClientRect();
+      return r.width > 40 && r.height > 40;
+    } catch (e) { return false; }
+  }
+
+  function qrIn(doc) {
+    try {
+      var img = doc.querySelector('#fcqrimg, img[src*="qrc?content="]');
+      return !!(img && shownIn(doc, img));
+    } catch (e) { return false; }
+  }
+
+  // 人脸二维码还挂在页面上（等人扫码）时不要动，否则会打断识别流程
+  function faceBlocking() {
+    if (qrIn(document)) return true;
+    return !!deepAny(document, qrIn, 0);
+  }
+
+  function deepAny(doc, fn, depth) {
+    if (depth > 4) return false;
+    var frames;
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) { return false; }
+    for (var i = 0; i < frames.length; i++) {
+      var d = null;
+      try { d = frames[i].contentDocument; } catch (e) { continue; }
+      if (!d) continue;
+      try { if (fn(d)) return true; } catch (e) {}
+      if (deepAny(d, fn, depth + 1)) return true;
+    }
+    return false;
+  }
+
+  function collectVideos() {
+    var out = [];
+    var walk = function (doc, depth) {
+      if (depth > 4) return;
+      try {
+        var vs = doc.querySelectorAll('video');
+        for (var i = 0; i < vs.length; i++) out.push(vs[i]);
+      } catch (e) {}
+      var frames;
+      try { frames = doc.querySelectorAll('iframe'); } catch (e) { return; }
+      for (var j = 0; j < frames.length; j++) {
+        var d = null;
+        try { d = frames[j].contentDocument; } catch (e) { continue; }
+        if (d) walk(d, depth + 1);
+      }
+    };
+    walk(document, 0);
+    return out;
+  }
+
+  function recordFail(v) {
+    var now = Date.now();
+    var arr = fails.get(v);
+    if (!arr) { arr = []; fails.set(v, arr); }
+    arr.push(now);
+    while (arr.length && now - arr[0] > FAIL_WINDOW_MS) arr.shift();
+  }
+
+  function failCount(v) {
+    var now = Date.now();
+    var arr = fails.get(v);
+    if (!arr) return 0;
+    var n = 0;
+    for (var i = 0; i < arr.length; i++) if (now - arr[i] <= FAIL_WINDOW_MS) n++;
+    return n;
+  }
+
+  // 注入一段 page world 脚本去调页面的 getTeacherAjax，并用 document 属性回报是否执行
+  function injectBridge(p) {
+    var code = '(function(){try{if(typeof window.getTeacherAjax==="function"){window.getTeacherAjax(' +
+      JSON.stringify(p.courseId) + ',' + JSON.stringify(p.clazzid) + ',' + JSON.stringify(p.chapterId) +
+      ');document.documentElement.setAttribute(' + JSON.stringify(MARK_ATTR) + ',String(Date.now()));}}catch(e){}})();';
+    try {
+      var s = document.createElement('script');
+      s.textContent = code;
+      var host = document.head || document.documentElement;
+      if (!host) return false;
+      host.appendChild(s);
+      s.parentNode && s.parentNode.removeChild(s);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function findChapterItem(chapterId) {
+    var sels = ['#cur' + chapterId, '[chapterid="' + chapterId + '"]', 'a[href*="chapterId=' + chapterId + '"]'];
+    for (var i = 0; i < sels.length; i++) {
+      try {
+        var el = document.querySelector(sels[i]);
+        if (el) return el;
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function doHeal(reason) {
+    var w = topWin();
+    if (w !== window) {
+      // 本实例在看视频但够不到 top：交给 top 上的同名实例（同一脚本在 top 也有实例）
+      try { window.top.postMessage({ __yuyuVideoHeal: 'request', reason: reason, face: faceBlocking() }, '*'); healState.lastVia = 'postMessage'; return true; } catch (e) { return false; }
+    }
+    var p = pageParams();
+    if (!p) { log('不是学习页（解析不到 courseId/chapterId），放弃：' + reason); return false; }
+    if (typeof window.getTeacherAjax === 'function') {
+      try { window.getTeacherAjax(p.courseId, p.clazzid, p.chapterId); healState.lastVia = 'direct'; return true; } catch (e) { log('直接调用 getTeacherAjax 失败', e && e.message); }
+    }
+    var before = null;
+    try { before = document.documentElement.getAttribute(MARK_ATTR); } catch (e) {}
+    if (injectBridge(p)) {
+      healState.lastVia = 'bridge';
+      log('已注入 page world 脚本重取章节 ' + p.chapterId + '（' + reason + '）');
+      setTimeout(function () {
+        var after = null;
+        try { after = document.documentElement.getAttribute(MARK_ATTR); } catch (e) {}
+        if (after && after !== before) {
+          log('页面已执行 getTeacherAjax（mark=' + after + '）');
+        } else {
+          log('注入脚本没生效（可能被 CSP 拦），改为点目录项');
+          var item = findChapterItem(p.chapterId);
+          if (item) { try { item.click(); healState.lastVia = 'click'; } catch (e) {} }
+        }
+      }, 800);
+      return true;
+    }
+    var item = findChapterItem(p.chapterId);
+    if (item) { log('退化为点击目录项 cur' + p.chapterId + '（' + reason + '）'); try { item.click(); healState.lastVia = 'click'; return true; } catch (e) { return false; } }
+    log('页面没有 getTeacherAjax、也找不到目录项，放弃自愈（' + reason + '）');
+    return false;
+  }
+
+  function requestHeal(reason) {
+    var now = Date.now();
+    if (healState.heals >= MAX_HEALS) return false;
+    if (now < healState.nextHealAt) return false;
+    if (faceBlocking()) { healState.skippedFace++; healState.nextHealAt = now + 15000; return false; }
+    healState.attempts++;
+    if (!doHeal(reason)) return false;
+    healState.heals++;
+    healState.lastHealAt = now;
+    healState.lastReason = reason;
+    healState.nextHealAt = now + COOLDOWN_MS;
+    marks = new WeakMap();
+    fails = new WeakMap();
+    return true;
+  }
+
+  function inspect(v) {
+    var now = Date.now();
+    var src = String(v.currentSrc || v.src || '');
+    var m = marks.get(v);
+    if (!m || m.src !== src) {
+      m = { src: src, since: now, time: v.currentTime || 0, moved: false };
+      marks.set(v, m);
+    }
+    var t = v.currentTime || 0;
+    if (v.readyState >= 2 || t > m.time + 0.5) {
+      m.moved = true;
+      m.time = t;
+      m.since = now;
+      return null;
+    }
+    var fatal = !!v.error;
+    var noSource = v.networkState === 3;
+    var stalled = !m.moved && v.readyState < 2 && now - m.since > STALL_MS;
+    var signed = /[?&]at_=/.test(src);
+    var plays = failCount(v);
+    if (!fatal && !noSource && !(stalled && signed) && plays < FAIL_THRESHOLD) return null;
+    var why = fatal ? ('媒体错误 code=' + (v.error && v.error.code)) : noSource ? 'networkState=3 无可用源' : stalled ? '长时间停在 readyState=' + v.readyState : ('play 失败 ' + plays + ' 次');
+    return { why: why, video: v };
+  }
+
+  // play() 失败要连错 FAIL_THRESHOLD 次、且确实还没出画面才动手：
+  // OCS 切章节时正常也会抛 AbortError，单次不足以判断死链。
+  function maybeHealOnPlayFail(v, why) {
+    if (v.readyState >= 2) return false;
+    if (failCount(v) < FAIL_THRESHOLD) return false;
+    return requestHeal(why);
+  }
+
+  function bind(v) {
+    if (seen.has(v)) return;
+    seen.add(v);
+    try {
+      v.addEventListener('error', function () {
+        recordFail(v);
+        requestHeal('video error code=' + (v.error && v.error.code));
+      });
+    } catch (e) {}
+    try {
+      var origPlay = v.play;
+      if (typeof origPlay === 'function') {
+        v.play = function () {
+          var p;
+          try { p = origPlay.apply(v, arguments); } catch (e) { recordFail(v); maybeHealOnPlayFail(v, 'play() 抛错 ' + (e && e.name)); throw e; }
+          if (p && typeof p.then === 'function') {
+            p.then(null, function (err) {
+              recordFail(v);
+              maybeHealOnPlayFail(v, 'play() 被拒 ' + (err && err.name));
+            });
+          }
+          return p;
+        };
+      }
+    } catch (e) {}
+  }
+
+  function scan() {
+    var list = collectVideos();
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      try {
+        bind(v);
+        var bad = inspect(v);
+        if (bad && requestHeal(bad.why)) break;
+      } catch (e) {}
+    }
+  }
+
+  // 听兄弟实例（跨域帧里看不动的那个）的求援
+  window.addEventListener('message', function (ev) {
+    var d = ev && ev.data;
+    if (!d || d.__yuyuVideoHeal !== 'request') return;
+    if (d.face) { healState.skippedFace++; healState.nextHealAt = Date.now() + 15000; return; }
+    requestHeal(String(d.reason || '跨域帧求援'));
+  });
+
+  window.__yuyuVideoHealApi = { scan: scan, requestHeal: requestHeal, pageParams: pageParams, faceBlocking: faceBlocking, collectVideos: collectVideos };
+
+  setInterval(function () { try { scan(); } catch (e) {} }, SCAN_MS);
+  setTimeout(function () { try { scan(); } catch (e) {} }, 6000);
+})();
+
+/* ================= 弹窗守卫 + 人脸识别兜底（鱼鱼补丁 v1） ================= */
+/* 由来：超星每节课播完后，若章节测验被人脸识别卡住（比对失败），
+   OCS 会把「没有可识别的任务点」误判成「全部任务点已完成！」，
+   并弹出只有一个「确定」的模态框后直接 return。用户不点它，流程就永远停住。
+   本补丁做三件事：
+   1) 自动点掉 OCS 的「只有确定」提示弹窗（confirm/prompt 不动，留给用户选择），记录到控制台；
+   2) 识别「人脸识别未通过」的真实状态（含二维码弹窗已收起、只剩比对失败文案的情况）；
+   3) 顶部给一条不重复的提示条，附「重新加载本节」按钮，方便重新调出人脸二维码用手机扫码。
+   版本探针：document.documentElement 的 data-yuyu-popup-guard 属性。 */
+(function () {
+  "use strict";
+  if (window.__yuyuPopupGuard) return;
+  window.__yuyuPopupGuard = "1";
+  var S = { closedModals: 0, faceEpisodes: 0, lastFaceSeen: 0, banner: null, bannerKey: "" };
+  window.__yuyuPopupGuardState = S;
+  var doc = document;
+  try { doc.documentElement.setAttribute("data-yuyu-popup-guard", "1"); } catch (e) {}
+
+  function log() {
+    try { console.log.apply(console, ["[弹窗守卫]"].concat(Array.prototype.slice.call(arguments))); } catch (e) {}
+  }
+
+  function isShown(el) {
+    if (!el || !el.getClientRects || !el.getClientRects().length) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width <= 4 || r.height <= 4) return false;
+    var w = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+    for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+      var cs = w.getComputedStyle(n);
+      if (cs && (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0)) return false;
+    }
+    return true;
+  }
+
+  /* ---------- 1. 自动关闭 OCS 的「只有确定」提示弹窗 ---------- */
+  var seen = typeof WeakSet === "function" ? new WeakSet() : null;
+  var seenList = [];
+  function already(el) {
+    if (seen) { if (seen.has(el)) return true; seen.add(el); return false; }
+    if (seenList.indexOf(el) !== -1) return true;
+    seenList.push(el);
+    return false;
+  }
+  function collectModals() {
+    var out = [];
+    var list = doc.querySelectorAll("modal-element");
+    for (var i = 0; i < list.length; i++) out.push(list[i]);
+    var hosts = doc.querySelectorAll("script-panel-element");
+    for (var j = 0; j < hosts.length; j++) {
+      var sr = hosts[j].shadowRoot;
+      if (!sr) continue;
+      var inner = sr.querySelectorAll("modal-element");
+      for (var k = 0; k < inner.length; k++) out.push(inner[k]);
+    }
+    return out;
+  }
+  function dismissAlerts() {
+    var list = collectModals();
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      var cls = String(el.className || "");
+      if (cls.indexOf("alert") === -1) continue;   /* 只处理 alert 型：confirm/prompt 需要用户选择 */
+      if (!isShown(el)) continue;
+      if (already(el)) continue;
+      var text = String(el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
+      S.closedModals++;
+      log("自动关闭提示弹窗：", text);
+      (function (node) {
+        setTimeout(function () {
+          try {
+            var btn = node.querySelector(".modal-confirm-button");
+            if (btn) { btn.click(); return; }
+            var wrap = node.closest ? node.closest(".modal-wrapper") : null;
+            if (wrap && wrap.parentNode) wrap.parentNode.removeChild(wrap);
+          } catch (e) { log("关闭失败", e && e.message); }
+        }, 1200);
+      })(el);
+    }
+  }
+
+  /* ---------- 2. 人脸识别状态（含「比对失败、二维码已收起」） ---------- */
+  function faceState() {
+    var masks = doc.querySelectorAll(".chapterVideoFaceQrMaskDiv, .chapterVideoFaceMaskDiv");
+    var open = false, maskText = "";
+    for (var i = 0; i < masks.length; i++) {
+      maskText += String(masks[i].textContent || "");
+      if (isShown(masks[i])) open = true;
+    }
+    var qr = doc.querySelector("#fcqrimg");
+    if (!open && qr && isShown(qr)) open = true;
+    var retry = doc.querySelectorAll(".againStartQrBtnVideo");
+    var retryShown = false;
+    for (var j = 0; j < retry.length; j++) { if (isShown(retry[j])) { retryShown = true; break; } }
+    var bodyText = String((doc.body && doc.body.innerText) || "");
+    var visibleFace = /比对失败|人脸信息采集|请使用手机APP采集人脸信息/.test(bodyText);
+    var failedText = maskText.replace(/\s+/g, " ");
+    var failedMatch = failedText.match(/累计失败\s*(\d+)\s*次/);
+    var failedTimes = failedMatch ? failedMatch[1] : "";
+    var everFailed = /比对失败/.test(failedText);
+    return {
+      open: open,
+      retryShown: retryShown,
+      visibleFace: visibleFace,
+      failedTimes: failedTimes,
+      everFailed: everFailed,
+      blocked: open || retryShown || visibleFace
+    };
+  }
+
+  function remainCount() {
+    var sum = 0;
+    var els = doc.querySelectorAll(".posCatalog_select");
+    for (var i = 0; i < els.length; i++) {
+      var inp = els[i].querySelector(".jobUnfinishCount");
+      if (inp) sum += parseInt(inp.value || "0", 10) || 0;
+    }
+    return sum;
+  }
+
+  function testRunning() {
+    return doc.querySelectorAll(".TiMu").length > 0;
+  }
+
+  function videoPlaying() {
+    var vs = doc.querySelectorAll("video");
+    for (var i = 0; i < vs.length; i++) {
+      var v = vs[i];
+      if (!v.paused && !v.ended && isShown(v)) return true;
+    }
+    return false;
+  }
+
+  /* ---------- 3. 顶部提示条（条数固定为 1，不刷屏） ---------- */
+  function showBanner(key, text, withReload) {
+    if (S.bannerKey === key && S.banner) return;
+    S.bannerKey = key;
+    if (!S.banner) {
+      var box = doc.createElement("div");
+      box.id = "yuyu-popup-guard-banner";
+      box.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:2147483000;max-width:min(700px,94vw);padding:10px 14px;border-radius:10px;border:1px solid #f0b429;background:#fffdf5;color:#663c00;font:13px/1.6 system-ui,-apple-system,'Microsoft YaHei',sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.18);display:flex;gap:10px;align-items:flex-start;";
+      var txt = doc.createElement("span");
+      txt.id = "yuyu-popup-guard-text";
+      txt.style.cssText = "flex:1;white-space:pre-wrap;word-break:break-word;";
+      var actions = doc.createElement("span");
+      actions.id = "yuyu-popup-guard-actions";
+      actions.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
+      box.appendChild(txt);
+      box.appendChild(actions);
+      (doc.body || doc.documentElement).appendChild(box);
+      S.banner = box;
+    }
+    var t = S.banner.querySelector("#yuyu-popup-guard-text");
+    if (t) t.textContent = text;
+    var acts = S.banner.querySelector("#yuyu-popup-guard-actions");
+    if (acts) {
+      acts.innerHTML = "";
+      if (withReload) {
+        var btn = doc.createElement("button");
+        btn.id = "yuyu-popup-guard-reload";
+        btn.textContent = "重新加载本节";
+        btn.style.cssText = "padding:4px 10px;border-radius:6px;border:1px solid #f0b429;background:#fff;color:#663c00;cursor:pointer;font:12px/1.4 system-ui,'Microsoft YaHei',sans-serif;";
+        btn.onclick = function () { log("手动重新加载本节"); location.reload(); };
+        acts.appendChild(btn);
+      }
+      var close = doc.createElement("button");
+      close.textContent = "关闭";
+      close.style.cssText = "padding:4px 10px;border-radius:6px;border:1px solid #d9d9d9;background:#fff;color:#555;cursor:pointer;font:12px/1.4 system-ui,'Microsoft YaHei',sans-serif;";
+      close.onclick = function () { S.bannerKey = "__closed"; if (S.banner && S.banner.parentNode) S.banner.parentNode.removeChild(S.banner); S.banner = null; };
+      acts.appendChild(close);
+    }
+  }
+  function hideBanner() {
+    if (S.banner && S.banner.parentNode) S.banner.parentNode.removeChild(S.banner);
+    S.banner = null;
+    S.bannerKey = "";
+  }
+
+  /* ---------- 主循环 ---------- */
+  var lastNotifyAt = 0;
+  function notifyOnce(kind, text) {
+    var now = Date.now();
+    if (now - lastNotifyAt < 10 * 60 * 1000) return;
+    lastNotifyAt = now;
+    try {
+      if (typeof GM_notification === "function") {
+        GM_notification({ title: "OCS 弹窗守卫 · " + kind, text: text, timeout: 8000 });
+      }
+    } catch (e) {}
+  }
+
+  function tick() {
+    try {
+      if (doc.documentElement && doc.documentElement.getAttribute("data-yuyu-popup-guard") !== "1") {
+        doc.documentElement.setAttribute("data-yuyu-popup-guard", "1");
+      }
+    } catch (e) {}
+    dismissAlerts();
+    var f = faceState();
+    if (f.blocked) {
+      S.lastFaceSeen = Date.now();
+      S.faceEpisodes++;
+      var tip = f.failedTimes
+        ? "本课需要人脸识别，且比对失败 " + f.failedTimes + " 次。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。"
+        : "本课需要人脸识别。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。";
+      showBanner("face:" + (f.failedTimes || "0"), "⚠️ " + tip + "\n（提示条只显示一条，不再刷屏）", f.open || f.retryShown);
+      notifyOnce("需要人脸识别", tip);
+      return;
+    }
+    /* 弹窗已收起、人脸二维码不在，但本章仍有未完成任务点，且页面没有测验/视频在跑：
+       多半就是人脸比对没过，别把「全部任务点已完成」当真 */
+    var remain = remainCount();
+    if (remain > 0 && f.everFailed && !testRunning() && !videoPlaying()) {
+      var tip2 = "本课仍有 " + remain + " 个任务点未完成，检测到人脸比对失败记录（" + (f.failedTimes ? "累计失败 " + f.failedTimes + " 次" : "失败过") + "）。请用手机超星 APP 重新扫码完成人脸采集，点右侧「重新加载本节」可重新调出二维码。";
+      showBanner("stale:" + remain + ":" + (f.failedTimes || "0"), "⚠️ " + tip2, true);
+      return;
+    }
+    if (S.bannerKey !== "__closed") hideBanner();
+  }
+
+  try {
+    new MutationObserver(function () { dismissAlerts(); })
+      .observe(doc.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(tick, 2500);
+  setTimeout(tick, 1500);
+  log("已启用");
+})();
