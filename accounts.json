@@ -4,7 +4,7 @@
   "accounts": [
     {
       "id": "default",
-      "label": "主账号",
+      "label": "第一账号（主）",
       "url": "",
       "windowSize": "1600,900",
       "windowPos": "60,40",
@@ -18,7 +18,9 @@
       "windowSize": "1600,900",
       "windowPos": "180,100",
       "enabled": true,
-      "cdpPort": 9223
+      "cdpPort": 9223,
+      "disableSync": true,
+      "loadExtension": "ext/tampermonkey-5.5.1"
     },
     {
       "id": "accC",

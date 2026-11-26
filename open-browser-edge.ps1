@@ -122,6 +122,23 @@ $disableSync = $false
 if ($acc -and $acc.disableSync) { $disableSync = [bool]$acc.disableSync }
 if ($disableSync) { $flags += '--disable-sync' }
 
+# ---------- 账号隔离：loadExtension ----------
+# accB 的篡改猴被 Edge 的「扩展安装签名」判为失效并永久禁用（disable_reasons=8192），
+# 清掉旧记录后用 --load-extension 指向解压副本，让 Edge 按「开发人员模式解压扩展」重新登记。
+# accounts.json 里写**仓库相对路径** "loadExtension": "ext/tampermonkey-5.5.1"：
+# ext/ 不进仓库（见 .gitignore），每台机器自备这份解压扩展；路径不存在就跳过该参数并警告，
+# 绝不把不存在的目录传给 Edge（那样扩展会静默不加载，现象和没装一样，极难查）。
+$loadExt = ''
+if ($acc -and $acc.loadExtension) { $loadExt = [string]$acc.loadExtension }
+if ($loadExt -ne '') {
+    if (-not [System.IO.Path]::IsPathRooted($loadExt)) { $loadExt = Join-Path $here $loadExt }
+    if (Test-Path -LiteralPath $loadExt) {
+        $flags += ('--load-extension=' + $loadExt)
+    } else {
+        Write-Host ('警告：' + $Account + ' 的 loadExtension 目录不存在，已跳过 --load-extension：' + $loadExt) -ForegroundColor Yellow
+    }
+}
+
 # ---------- CDP 调试端口：只有 accounts.json 里该账号填了 cdpPort 才开；留空＝不开（默认全关） ----------
 $cdpPort = 0
 if ($acc -and $acc.cdpPort) { $cdpPort = [int]$acc.cdpPort }

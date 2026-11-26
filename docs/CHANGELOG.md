@@ -4,7 +4,40 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.1.0（当前）
+### v2.1.1（当前）
+
+**补丁版**：修两处会让团队协作出错的地方（解压扩展目录会被夜间发布打包、扩展路径写死本机绝对路径），补入启动 URL 串号的排查文档，并把旧目录遗留的改动与两个新文件并入。不改配置格式、不改启动入口。
+
+- **修：`ext/` 解压扩展目录会被夜间发布打包**
+  - 现象：`ext/tampermonkey-5.5.1/`（85 文件 / 5.4 MB）是未跟踪文件，`git check-ignore` 不命中，`scripts/publish.ps1` 用 `git ls-files -o --exclude-standard` 采集未跟踪文件时会把它整包打进待批准包。
+  - 根因：`.gitignore` 覆盖了 profile、日志、备份目录，但没有覆盖 `ext/`；而且该目录里的第三方文件（`vendor/eslint/eslint.js`、`vendor/jsdiff/diff.js`）含作者邮箱，首次打包会被 L2 规则 `…@(qq|163|126|sina|gmail|outlook|foxmail).com` 命中，`publish.ps1` 直接以退出码 2 拒绝出包。
+  - 修法：`.gitignore` 锚定根目录新增 `/ext/`（只忽略仓库根的 ext，不影响将来 `docs/ext/` 之类路径），并在注释里写明原因。
+  - 验证：`git check-ignore -v ext/tampermonkey-5.5.1/manifest.json` 命中 `.gitignore` 新增行；`git status` 不再出现 `ext/`；本次门禁在 0 命中下放行（日志见待批准包 `gate.log`）。
+  - 是否需重启：否。
+- **修：`accounts.json` 的 `loadExtension` 写死本机绝对路径**
+  - 现象：accB 的配置写成某个本机绝对路径（`<仓库根>\\ext\\tampermonkey-5.5.1`），`accounts.json` 是受控文件，会随仓库同步给其他成员；换成别人的机器或换目录后，Edge 收到一个不存在的 `--load-extension` 路径，**静默不加载扩展**，现象与「没装篡改猴」完全一样。
+  - 根因：`open-browser-edge.ps1` 原样读取并传给 Edge，没有做相对路径解析，也没有检查目录是否存在。
+  - 修法：配置改存仓库相对路径 `ext/tampermonkey-5.5.1`；启动器用 `$here`（脚本所在目录）拼接相对路径，目录不存在时打黄字警告并**跳过该参数**，绝不把坏路径交给 Edge。
+  - 验证：`accounts.json` 回读为相对路径；`open-browser-edge.ps1` 过 PowerShell 5.1 语法解析；`-DryRun` 下 accB 命令行为 `--load-extension=<仓库根>\ext\tampermonkey-5.5.1`；把目录临时改名后命令行里不再出现该参数并打印警告。
+  - 是否需重启：否（下次启动该账号浏览器时生效）。
+- **并入旧目录（v1.101 线）遗留的未提交改动**
+  - `auto-inspect.mjs`：课程 URL 改为**按账号隔离**（新增 `readBootUrl()`，顺序「本账号 `boot-url-<id>.local.txt` → `accounts.json` 的 `url` → 全局 `boot-url.local.txt` 兜底」）；`brush` 预案的 precheck 加 `brush.accounts` 白名单；`navigate` 预案新增「该账号视频正在播放则不导航」判断。
+  - `docs/超星弹窗卡死修复-2026-11-25.md`：补「六、v2 修订」——把触发条件收紧为「真实可见门禁」、刷新二维码改走 `getQRCodeURLShow1()`、关闭改为静默 20 分钟、删掉 `GM_notification` 与门禁消失后自动 reload（reload 会把播放进度清零）。
+  - `inspect-plan.json`：**保留仓库里的模板值**，不搬旧目录那次实跑参数（时间窗、`tickSec 30`、`allowMedium true` 都是一次性现场状态，入库会把「本机跑过什么」写成默认计划）。
+- **新增文件（3 个）**
+  - `refresh-boot-url.mjs`（78 行）：`node refresh-boot-url.mjs <账号id> [--print]`，走该账号 CDP 端口取当前任务点地址，回写 `boot-url-<id>.local.txt`。
+  - `docs/故障速查-启动URL串号.md`：把「扫码登录成功却被踢回登录页」的判定链、修法与排查口诀写成可复用速查（姓名、UID、课程 id 等可定位取值全部移除）。
+  - `docs/维护记录-2026-11-26.md`：当日维护记录（accD 12.2 测验取证、四浏览器脚本同步、fallback 发件槽结论），入库前把真实 QQ 邮箱替换为占位符、课程与答卷 ID 也改为占位符。
+- **索引与哈希**：受控文件 123 → 126；`docs/文件索引.md` 分类计数与新增行同步（后台脚本 20 → 21、文档 20 → 22）；`校验与说明.md` 的 SHA256 表 122 → 125 行。
+- **审核后修复（提交前独立审核发现，均在本版内修）**
+  - `auto-inspect.mjs` 的 `readBootUrl()` 曾只读文件首行：`boot-url*.local.txt` 首行都是 `#` 注释，导致任何自动刷课都报「没有可用课程 URL」；改为跳过注释与空行、取首个 `http(s)` 行。
+  - `browser-launch` 预案的 `brush.accounts` 判断与「留空=全部账号」的既有约定相反（空数组会变成全部跳过）；改为「留空即全部、非空才是白名单」。
+  - `brushAccount()` 的「已在播放则观察 20 秒」在无法确认进度推进时仍会落回导航、把正在播的视频打断；改为跳过导航、记录原因交人工。
+  - 监察报告的刷课章节曾写死一条 accD 的现场描述（任何账号都会印出来）；改为按实际刷课记录生成，不带账号与时间。
+  - `docs/维护记录-2026-11-26.md` 里的课程/答卷/作业 ID 与本机绝对路径全部替换为占位符；`docs/故障速查-启动URL串号.md` 修正「auto-inspect 已按账号隔离」的过度声明，并注明原始记录留在旧仓归档、不随本仓发布。
+- **已知缺口**：跨大章节跳转（7.11 → 8.1）仍未修，等第八章末现场取证；`open-browser-edge.ps1` 的 R1–R4（`Find-Browser` 回退 chrome 时枚举恒空、WMI 被拒静默、边界类含反斜杠、路径拼写敏感）单开一版；`mobile-monitor/` 仍只有计划；本机 `ext/tampermonkey-5.5.1` 需各机器自备。
+
+### v2.1.0（历史）
 
 **次版本**：把旧目录的 v1.101 线合并进组织仓——补齐用户脚本的弹窗守卫与人脸兜底、视频死链自愈、自动监察与监控面板源码，并重算索引与哈希表。不改配置格式、不改启动入口，老 `config.json` 直接可用。
 

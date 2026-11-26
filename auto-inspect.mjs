@@ -146,20 +146,36 @@ function loadAccounts() {
   } catch {}
   return out
 }
-function resolveCourseUrl(accountId) {
-  const names = []
-  if (accountId === 'default') names.push('boot-url.local.txt')
-  else names.push('boot-url-' + accountId + '.local.txt')
-  names.push('boot-url.local.txt')
-  if (accountId === 'default') names.push('boot-url.txt')
-  else names.push('boot-url-' + accountId + '.txt')
-  names.push('boot-url.txt')
-  for (const n of names) {
-    try {
-      const v = fs.readFileSync(path.join(HERE, n), 'utf8').trim().split(/\r?\n/)[0].trim()
-      if (/^https?:\/\//i.test(v) && !/REPLACE_ME/i.test(v) && !/example\.com/i.test(v)) return { url: v, from: n }
-    } catch {}
+function readBootUrl(name) {
+  // boot-url*.txt 的约定是「# 开头的行为注释」，真实地址在注释之后；
+  // 只取首行会把所有带注释头的 boot 文件读成空串（v2.1.1 之前的实际表现）。
+  try {
+    const lines = fs.readFileSync(path.join(HERE, name), 'utf8').split(/\r?\n/)
+    for (const raw of lines) {
+      const v = raw.trim()
+      if (!v || v.startsWith('#')) continue
+      if (/^https?:\/\//i.test(v) && !/REPLACE_ME/i.test(v) && !/example\.com/i.test(v)) return v
+    }
+  } catch {}
+  return ''
+}
+// 解析顺序：本账号 boot 文件 → 本账号 accounts.json 里的 url → 全局 boot 文件。
+// 关键：本账号有独立地址时绝不回退到全局地址，避免把 A 账号带到 B 的课程页。
+function resolveCourseUrl(acc) {
+  const id = typeof acc === 'string' ? acc : String(acc.id || '')
+  const own = typeof acc === 'object' && acc ? String(acc.url || '') : ''
+  const specificLocal = id === 'default' ? 'boot-url.local.txt' : 'boot-url-' + id + '.local.txt'
+  const v1 = readBootUrl(specificLocal)
+  if (v1) return { url: v1, from: specificLocal }
+  if (/^https?:\/\//i.test(own) && !/REPLACE_ME/i.test(own) && !/example\.com/i.test(own)) return { url: own, from: 'accounts.json' }
+  if (id !== 'default') {
+    const globalLocal = readBootUrl('boot-url.local.txt')
+    if (globalLocal) return { url: globalLocal, from: 'boot-url.local.txt（全局兜底）' }
+    const specificTxt = readBootUrl('boot-url-' + id + '.txt')
+    if (specificTxt) return { url: specificTxt, from: 'boot-url-' + id + '.txt' }
   }
+  const plain = readBootUrl('boot-url.txt')
+  if (plain) return { url: plain, from: 'boot-url.txt' }
   return null
 }
 function findUserscript() {
@@ -375,6 +391,8 @@ const PLAYBOOKS = [
     precheck: async (ctx) => {
       const acc = ctx.account
       if (!acc) return { ok: false, detail: '无法从告警键解析账号' }
+      const brushAccs = ctx.plan.brush.accounts || []
+      if (brushAccs.length && !brushAccs.includes(acc.id)) return { ok: false, detail: '账号 ' + acc.id + ' 不在本次监察的 brush.accounts 白名单内（留空=全部账号），仅记录告警，不自动拉起浏览器' }
       if (await tcpOpen(acc.cdpPort)) return { ok: false, detail: '账号 ' + acc.id + ' 端口已恢复，无需拉起' }
       if (!fs.existsSync(path.join(HERE, 'open-browser-edge.ps1'))) return { ok: false, detail: '缺少 open-browser-edge.ps1' }
       return { ok: true, detail: '账号 ' + acc.id + ' 的 CDP ' + acc.cdpPort + ' 未监听' }
@@ -430,7 +448,9 @@ const PLAYBOOKS = [
       const all = loadAccounts()
       const acc = all.find((a) => ctx.plan.brush.accounts.includes(a.id)) || all[0]
       if (!acc || !(await tcpOpen(acc.cdpPort))) return { ok: false, detail: '没有在线账号可导航' }
-      const u = resolveCourseUrl(acc.id)
+      const cur = await readVideoProgress(acc)
+      if (cur && cur.video && !cur.video.paused) return { ok: false, detail: '账号 ' + acc.id + ' 视频正在播放（currentTime ' + cur.video.t + 's），无需导航，仅记录告警' }
+      const u = resolveCourseUrl(acc)
       if (!u) return { ok: false, detail: '账号 ' + acc.id + ' 没有可用课程 URL（boot-url*.local.txt 未配置）' }
       ctx.kick = { account: acc, url: u }
       return { ok: true, detail: '账号 ' + acc.id + ' 将导航到 ' + redactUrl(u.url) }
@@ -492,8 +512,34 @@ async function navigateToCourse(acc, url) {
 
 async function brushAccount(acc, verifySec) {
   const rec = { at: Date.now(), atLocal: stamp(), account: acc.id, label: acc.label, url: '', ok: false, detail: '', videoStart: null, videoEnd: null }
-  const u = resolveCourseUrl(acc.id)
-  if (!u) { rec.detail = '未配置课程 URL（boot-url*.local.txt 缺失或仍是占位符）'; return rec }
+  // 已在播放的页面不打断：先观察 20 秒，确认 currentTime 真的在推进就直接算成功。
+  const pre = await readVideoProgress(acc)
+  if (pre && pre.video && !pre.video.paused && pre.video.t > 0) {
+    rec.videoStart = pre.video.t
+    rec.url = pre.url ? redactUrl(pre.url) : ''
+    const t0 = Date.now()
+    let p2 = pre
+    let lastT = pre.video.t
+    while (Date.now() - t0 < 20000) {
+      await sleep(5000)
+      p2 = await readVideoProgress(acc)
+      if (!p2 || !p2.video) continue
+      if (typeof p2.video.t === 'number') lastT = p2.video.t
+      if (!p2.video.paused && p2.video.t > rec.videoStart + 1) {
+        rec.ok = true
+        rec.videoEnd = p2.video.t
+        rec.detail = '页面已在播放，未打断（currentTime ' + rec.videoStart + 's → ' + p2.video.t + 's）'
+        return rec
+      }
+    }
+    // 20 秒内没能确认推进，但页面确实处于「正在播放」：按不打断原则不再下发导航，
+    // 把判断交回人工（旧实现会继续往下走 navigate，把正在播的视频打断）。
+    rec.videoEnd = lastT
+    rec.detail = '页面已在播放但 20 秒内未确认进度推进（currentTime 停在 ' + lastT + 's，可能缓冲或被页面暂停）；按不打断原则跳过导航，请人工确认'
+    return rec
+  }
+  const u = resolveCourseUrl(acc)
+  if (!u) { rec.detail = '未配置课程 URL（本账号 boot 文件与 accounts.json 均无可用地址）'; return rec }
   rec.url = redactUrl(u.url)
   rec.urlFrom = u.from
   const nav = await navigateToCourse(acc, u.url)
@@ -718,6 +764,13 @@ function summarize(health) {
 }
 
 // ---------------- 报告 ----------------
+function listInterventions() {
+  try {
+    return fs.readFileSync(path.join(RUNTIME_DIR, 'interventions.jsonl'), 'utf8').trim().split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l) } catch { return null } }).filter(Boolean)
+  } catch { return [] }
+}
+
 function table(headers, rows) {
   const esc = (s) => String(s === undefined || s === null ? '' : s).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
   return ['| ' + headers.join(' | ') + ' |', '| ' + headers.map(() => '---').join(' | ') + ' |', ...rows.map((r) => '| ' + r.map(esc).join(' | ') + ' |')].join('\n')
@@ -729,7 +782,7 @@ function buildReport(state, reason) {
   const alerts = Object.values(s.alerts || {})
   const repairs = s.repairs || []
   const brushes = s.brush || []
-  const files = ['inspect-plan.json', 'accounts.json', 'monitor/rules.json', 'server.mjs', 'monitor/monitor.mjs', 'open-browser-edge.ps1']
+  const files = ['accounts.json', 'monitor/rules.json', 'server.mjs', 'monitor/monitor.mjs', 'open-browser-edge.ps1']
   const uj = findUserscript()
   if (uj) files.push(uj.file)
   const nowHashes = files.map((rel) => {
@@ -798,6 +851,14 @@ function buildReport(state, reason) {
     r.verify ? (r.verify.status + '：' + (r.verify.detail || '')) : '—', r.status,
   ])))
   md.push('')
+  const acts = listInterventions()
+  if (acts.length) {
+    md.push('')
+    md.push('人工干预记录（操作者写入，非自动修复）：')
+    md.push('')
+    md.push(table(['时间', '动作', '原因', '回滚方式'], acts.map((a) => [a.atLocal || '', a.action || '', a.reason || '', a.rollback || ''])))
+  }
+  md.push('')
   md.push('## 6. 监察过程中的改动清单')
   md.push('')
   md.push('- 本次改动全部为新增：`auto-inspect.mjs`、`inspect-plan.json`、`tests/auto-inspect.test.mjs`；运行期只创建 `tmp/`、`_backup/`、`报告/` 三个目录，不修改既有运行代码。')
@@ -819,9 +880,15 @@ function buildReport(state, reason) {
     b.atLocal, b.account, b.url || b.detail, (b.videoStart === null ? '—' : b.videoStart + 's') + ' → ' + (b.videoEnd === null ? '—' : b.videoEnd + 's'), b.ok ? '成功' : ('失败：' + b.detail),
   ])))
   md.push('')
+  if (brushes.length && repairs.some((r) => r.playbook === 'study-kick' && r.status === 'verify-failed')) {
+    md.push('')
+    const interrupted = Array.from(new Set(brushes.filter((b) => !b.ok).map((b) => b.account)))
+    md.push('> 注：上表 ' + (interrupted.length ? interrupted.join('、') : '部分账号') + ' 的刷课记录与 study-kick 的页面导航在时间上重叠（navigate 打断了正在播放的视频）。需要保留进度时请人工回退页面并核对 currentTime；本模块不自动回退。')
+  }
+  md.push('')
   md.push('## 8. 回滚状态与遗留风险')
   md.push('')
-  md.push('- 全局回滚：删除 `auto-inspect.mjs`、`inspect-plan.json`、`tests/auto-inspect.test.mjs`，再删除 `tmp/auto-inspect/`、`_backup/auto-inspect/' + s.runId + '/`；既有功能零改动。')
+  md.push('- 全局回滚：删除 `auto-inspect.mjs`、`inspect-plan.json`、`start-inspect-hidden.vbs`、`tests/auto-inspect.test.mjs`，再删除 `tmp/auto-inspect/`、`_backup/auto-inspect/' + s.runId + '/`；既有功能零改动。')
   if (repairs.length) {
     md.push('- 本次修复的回滚方式：')
     for (const r of repairs) md.push('  - `' + r.id + '`（' + r.playbook + '）：' + (r.rollback ? (r.rollback.command + (r.rollback.note ? '；' + r.rollback.note : '')) : '见执行记录'))
@@ -898,6 +965,15 @@ async function cmdRun(args) {
   const end = parseTs(plan.window.end, 'window.end')
   if (end <= start) { console.error('window.end 必须晚于 window.start'); return 2 }
   const state = loadState()
+  const prevRunId = state.runId
+  if (prevRunId) {
+    try {
+      const dir = path.join(BACKUP_ROOT, prevRunId)
+      ensureDir(dir)
+      if (fs.existsSync(STATE_FILE)) fs.copyFileSync(STATE_FILE, path.join(dir, 'final-state.json'))
+      if (fs.existsSync(EVENTS_FILE)) fs.copyFileSync(EVENTS_FILE, path.join(dir, 'events.jsonl'))
+    } catch {}
+  }
   state.runId = 'run-' + fileStamp()
   state.phase = 'waiting'
   state.plannedStart = plan.window.start
@@ -983,7 +1059,7 @@ function cmdStatus() {
 function cmdReport() {
   const s = loadState()
   if (!s.runId) { console.error('没有可用的监察状态'); return 2 }
-  const p = writeReport(s, '手动生成')
+  const p = writeReport(s, s.halt ? (String(s.halt.reason).startsWith('人工中止') ? s.halt.reason : '人工中止：' + s.halt.reason) : '手动生成')
   console.log(p)
   return 0
 }
@@ -1005,4 +1081,4 @@ if (isDirect) {
   main().then((c) => process.exit(c || 0)).catch((e) => { console.error('FATAL', e); try { logLine('[FATAL] ' + errMsg(e)) } catch {}; process.exit(1) })
 }
 
-export const __test = { classify, matchPlaybook, redactUrl, parseTs, loadPlan }
+export const __test = { classify, matchPlaybook, redactUrl, parseTs, loadPlan, readBootUrl, resolveCourseUrl }
