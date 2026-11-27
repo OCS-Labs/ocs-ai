@@ -12,6 +12,7 @@
 *.json  text eol=lf
 *.md    text eol=lf
 *.txt   text eol=lf
+*.html  text eol=lf
 .gitignore text eol=lf
 
 # 补丁文件必须逐字节保留 LF，否则 git apply 会报 corrupt patch
