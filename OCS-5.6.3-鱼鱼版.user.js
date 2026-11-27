@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name       				OCS 网课助手
-// @version    				5.6.1
+// @version    				5.6.3
 // @description				OCS(online-course-script) 网课助手，官网 https://docs.ocsjs.com ，专注于帮助大学生从网课中释放出来 让自己的时间把握在自己的手中，拥有人性化的操作页面，流畅的步骤提示，支持  【超星学习通】 【知到智慧树】 【职教云】 【智慧职教】 【中国大学MOOC】 【雨课堂】 等网课的学习，作业。具体的功能请查看脚本悬浮窗中的教程页面。
 // @author     				enncy
 // @license    				MIT
@@ -20733,7 +20733,7 @@ self.onmessage = function (e) {
   // 且元素自身盒子大于 10x10。
   // 版本探针：DOM 属性对页面与远程调试（CDP）都可见，用来确认「页面上跑着的确实是这一版脚本」，
   // 免得只能靠「存储里是新版」这种间接证据去猜。
-  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.1+g1"); } catch (e) {}
+  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.3+g2"); } catch (e) {}
   function isFacePopupShown(el) {
     if (!el || el.nodeType !== 1) return false;
     const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
@@ -27441,7 +27441,7 @@ const infos = GM_info;
   "use strict";
   if (window.__yuyuPopupGuard) return;
   window.__yuyuPopupGuard = "1";
-  var S = { closedModals: 0, faceEpisodes: 0, lastFaceSeen: 0, banner: null, bannerKey: "" };
+  var S = { closedModals: 0, faceEpisodes: 0, lastFaceSeen: 0, banner: null, bannerKey: "", dismissKey: "", dismissUntil: 0 };
   window.__yuyuPopupGuardState = S;
   var doc = document;
   try { doc.documentElement.setAttribute("data-yuyu-popup-guard", "1"); } catch (e) {}
@@ -27511,28 +27511,39 @@ const infos = GM_info;
   /* ---------- 2. 人脸识别状态（含「比对失败、二维码已收起」） ---------- */
   function faceState() {
     var masks = doc.querySelectorAll(".chapterVideoFaceQrMaskDiv, .chapterVideoFaceMaskDiv");
-    var open = false, maskText = "";
+    var open = false, allText = "", shownText = "";
     for (var i = 0; i < masks.length; i++) {
-      maskText += String(masks[i].textContent || "");
-      if (isShown(masks[i])) open = true;
+      var mt = String(masks[i].textContent || "");
+      allText += mt;
+      if (isShown(masks[i])) { open = true; shownText += mt; }
     }
     var qr = doc.querySelector("#fcqrimg");
     if (!open && qr && isShown(qr)) open = true;
     var retry = doc.querySelectorAll(".againStartQrBtnVideo");
     var retryShown = false;
     for (var j = 0; j < retry.length; j++) { if (isShown(retry[j])) { retryShown = true; break; } }
+    /* 先把提示条自己从正文里摘出去：提示条文案里有「比对失败」「人脸」这些词，
+       不摘掉的话它会被下面的正则认成「页面上有人脸文案」，自己喂自己，关掉又弹。 */
     var bodyText = String((doc.body && doc.body.innerText) || "");
+    if (S.banner) {
+      var own = String(S.banner.innerText || "");
+      if (own) bodyText = bodyText.split(own).join("");
+    }
     var visibleFace = /比对失败|人脸信息采集|请使用手机APP采集人脸信息/.test(bodyText);
-    var failedText = maskText.replace(/\s+/g, " ");
-    var failedMatch = failedText.match(/累计失败\s*(\d+)\s*次/);
+    /* 失败次数只认「真的显示出来的那张弹窗」；超星把历次失败记录写在常驻 DOM 里，
+       隐藏状态下 textContent 里也有「累计失败 N 次」，那是旧账，别当成本次的事。 */
+    var shownFlat = shownText.replace(/\s+/g, " ");
+    var failedMatch = shownFlat.match(/累计失败\s*(\d+)\s*次/);
     var failedTimes = failedMatch ? failedMatch[1] : "";
-    var everFailed = /比对失败/.test(failedText);
+    var everFailed = /比对失败/.test(shownFlat) || /比对失败/.test(allText.replace(/\s+/g, " "));
+    var expired = /二维码已失效/.test(shownFlat);
     return {
       open: open,
       retryShown: retryShown,
       visibleFace: visibleFace,
       failedTimes: failedTimes,
       everFailed: everFailed,
+      expired: expired,
       blocked: open || retryShown || visibleFace
     };
   }
@@ -27595,7 +27606,14 @@ const infos = GM_info;
       var close = doc.createElement("button");
       close.textContent = "关闭";
       close.style.cssText = "padding:4px 10px;border-radius:6px;border:1px solid #d9d9d9;background:#fff;color:#555;cursor:pointer;font:12px/1.4 system-ui,'Microsoft YaHei',sans-serif;";
-      close.onclick = function () { S.bannerKey = "__closed"; if (S.banner && S.banner.parentNode) S.banner.parentNode.removeChild(S.banner); S.banner = null; };
+      close.onclick = function () {
+        /* 关掉之后同一状态 20 分钟内不再弹；状态真变了（失败次数变、码失效变正常）才重新提示 */
+        S.dismissKey = S.bannerKey;
+        S.dismissUntil = Date.now() + 20 * 60 * 1000;
+        S.bannerKey = "__closed";
+        if (S.banner && S.banner.parentNode) S.banner.parentNode.removeChild(S.banner);
+        S.banner = null;
+      };
       acts.appendChild(close);
     }
   }
@@ -27629,10 +27647,17 @@ const infos = GM_info;
     if (f.blocked) {
       S.lastFaceSeen = Date.now();
       S.faceEpisodes++;
-      var tip = f.failedTimes
-        ? "本课需要人脸识别，且比对失败 " + f.failedTimes + " 次。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。"
-        : "本课需要人脸识别。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。";
-      showBanner("face:" + (f.failedTimes || "0"), "⚠️ " + tip + "\n（提示条只显示一条，不再刷屏）", f.open || f.retryShown);
+      var fkey = "face:" + (f.failedTimes || "0") + ":" + (f.expired ? "x" : "q");
+      if (S.dismissKey === fkey && Date.now() < (S.dismissUntil || 0)) return;
+      var tip;
+      if (f.expired) {
+        tip = "人脸二维码已失效，这张码扫了也没用" + (f.failedTimes ? "（本课已比对失败 " + f.failedTimes + " 次）" : "") + "。点右侧「重新识别」或「重新加载本节」换一张新码，再用手机超星 APP 扫描。";
+      } else if (f.failedTimes) {
+        tip = "本课需要人脸识别，且比对失败 " + f.failedTimes + " 次。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。";
+      } else {
+        tip = "本课需要人脸识别。请用手机超星 APP 扫描人脸二维码完成采集，完成后再回到电脑继续；脚本会继续往下刷。";
+      }
+      showBanner(fkey, "⚠️ " + tip + "\n（同一状态只提示一次，关掉后 20 分钟内不再弹）", f.open || f.retryShown);
       notifyOnce("需要人脸识别", tip);
       return;
     }
@@ -27655,3 +27680,183 @@ const infos = GM_info;
   setTimeout(tick, 1500);
   log("已启用");
 })();
+
+/* ================= 章节自动推进（鱼鱼补丁 v2） ================= */
+/* 由来：OCS 自己的跳转有两处会停住——
+   ① 大章节内部的小节跑完两个任务点后不点下一小节；
+   ② 大章节跑完后不进入下一个大章节。
+   两处都依赖 top.PCount.next 与 posCatalog_active 的父节点判断，超星改版后不稳。
+   这里不再调那两个接口，直接看目录：当前小节再无任何可跑的东西（没有在播/没播完的
+   视频、没有章节测验、没有图文/PPT/阅读任务点、没有人脸二维码）持续 45 秒，就点目录里
+   下一个「未完成任务点数 > 0」的小节（id 以 cur 开头），跨大章节同样有效。
+   版本探针：document.documentElement 的 data-yuyu-advance 属性（v2 起为 "2"）。
+  v2 修的两处（2026-11-26 实测 12.7 卡住时发现）：
+   ① 本节目录项已带 .icon_Completed（任务点全绿）时，残留的「二维码已失效」人脸遮罩和
+      已提交的章节测验 DOM 还会一直挂着，v1 会把它们当成「还有事在做」永远不动；
+      v2 在这种状态下忽略它们，只等 15 秒就跳到下一小节。
+   ② 点目录项要点里面的 .posCatalog_name（onclick=getTeacherAjax 在它身上），直接点外层
+      div 不会导航——OCS 自己也是点这个 span。 */
+(function () {
+  "use strict";
+  if (window.top !== window) return;
+  if (!/mycourse\/studentstudy/.test(location.href)) return;
+  if (window.__yuyuAdvance) return;
+  window.__yuyuAdvance = "2";
+  var IDLE_MS = 45000, DONE_IDLE_MS = 15000, RETRY_MS = 15000, MAX_TRIES = 3, MAX_JUMPS = 80;
+  var S = { href: location.href, idleSince: 0, tries: 0, jumps: 0, target: "", cooldownUntil: 0 };
+  window.__yuyuAdvanceState = S;
+  try { document.documentElement.setAttribute("data-yuyu-advance", "2"); } catch (e) {}
+
+  function log(m) { try { console.log("[自动推进] " + m); } catch (e) {} }
+  function shown(el) {
+    if (!el || el.nodeType !== 1) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width <= 4 || r.height <= 4) return false;
+    for (var n = el; n && n.nodeType === 1; n = n.parentElement) {
+      var cs = getComputedStyle(n);
+      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return false;
+    }
+    return true;
+  }
+  function eachFrame(fn) {
+    var stack = [document];
+    while (stack.length) {
+      var d = stack.pop();
+      try { fn(d); } catch (e) {}
+      var fs; try { fs = d.querySelectorAll("iframe"); } catch (e) { continue; }
+      for (var i = 0; i < fs.length; i++) {
+        var sub = null;
+        try { sub = fs[i].contentDocument; } catch (e) {}
+        if (sub) stack.push(sub);
+      }
+    }
+  }
+  /* 遮罩上的二维码过期后（超星一节课一码，十几分钟就废），无论谁去扫都只会失败。
+     这里点一下遮罩自带的「刷新」（onclick=getQRCodeURLShow1），换一张能扫的新码；
+     中继的人脸自动推送会把新码发出去，5 分钟内不重复点。 */
+  function refreshExpiredQr() {
+    var mask = document.querySelector(".chapterVideoFaceQrMaskDiv, .chapterVideoFaceMaskDiv");
+    if (!mask || !shown(mask)) return;
+    if (!/二维码.{0,4}(已)?失效/.test(String(mask.textContent || ""))) return;
+    var now = Date.now();
+    if (S.qrRefreshAt && now - S.qrRefreshAt < 5 * 60 * 1000) return;
+    var btn = mask.querySelector("a.reflashOrBtn, .reflashOrBtn");
+    if (!btn || !shown(btn)) return;
+    S.qrRefreshAt = now;
+    try { btn.click(); log("二维码已失效，点了遮罩上的「刷新」换新码"); } catch (e) { log("刷新二维码失败：" + (e && e.message)); }
+  }
+  /* 当前小节在目录里已经打勾（.icon_Completed）＝ 任务点全绿。此时残留的人脸遮罩、
+     已提交的章节测验 DOM 都只是没清掉的壳子，不能当「还有事在做」。 */
+  function sectionDone() {
+    var act = document.querySelector(".posCatalog_active");
+    if (!act || !/^cur\d/.test(act.id || "")) return false;
+    return !!act.querySelector(".icon_Completed");
+  }
+  /* 返回非空字符串说明还有事在做，此时不许乱跳 */
+  function busyReason(done) {
+    if (done) return "";
+    var qr = document.querySelector("#fcqrimg");
+    if (qr && shown(qr)) return "等人脸扫码";
+    var masks = document.querySelectorAll(".chapterVideoFaceQrMaskDiv, .chapterVideoFaceMaskDiv");
+    for (var i = 0; i < masks.length; i++) if (shown(masks[i])) return "等人脸扫码";
+    var hit = "";
+    eachFrame(function (d) {
+      if (hit || !d.querySelector) return;
+      if (d.querySelector(".TiMu")) hit = "章节测验在做";
+      else if (d.querySelector("#img.imglook, #hyperlink, .swiper-container")) hit = "图文/PPT 任务点在跑";
+      else if (d.querySelector('iframe[name="bookifame"]')) hit = "阅读时长任务点在跑";
+    });
+    if (hit) return hit;
+    var vids = [];
+    eachFrame(function (d) {
+      var vs; try { vs = d.querySelectorAll("video"); } catch (e) { return; }
+      for (var k = 0; k < vs.length; k++) vids.push(vs[k]);
+    });
+    for (var j = 0; j < vids.length; j++) {
+      var v = vids[j];
+      if (v.ended) continue;
+      if (!v.paused && v.readyState >= 2) return "视频在播";
+      var dur = v.duration || 0;
+      if (dur > 0 && (v.currentTime || 0) < dur - 3) return "视频没播完";
+    }
+    return "";
+  }
+  function items() {
+    var all = document.querySelectorAll(".posCatalog_select"), out = [];
+    for (var i = 0; i < all.length; i++) if (/^cur\d/.test(all[i].id || "")) out.push(all[i]);
+    return out;
+  }
+  function countOf(el) {
+    var i = el.querySelector(".jobUnfinishCount");
+    return i ? (parseInt(i.value || "0", 10) || 0) : 0;
+  }
+  function activeIndex(list) {
+    for (var i = 0; i < list.length; i++) if (list[i].classList.contains("posCatalog_active")) return i;
+    var m = /[?&]chapterId=(\d+)/.exec(location.href);
+    if (m) for (var j = 0; j < list.length; j++) if (list[j].id === "cur" + m[1]) return j;
+    return -1;
+  }
+  function navByPCount() {
+    var val = function (id) { var n = document.getElementById(id); return n ? n.value : ""; };
+    var cid = val("curChapterId"), coid = val("curCourseId"), clz = val("curClazzId");
+    var lis = document.querySelectorAll("#prev_tab .prev_ul li");
+    var pc = window.PCount;
+    if (cid && coid && clz && lis.length && pc && typeof pc.next === "function") {
+      try { pc.next(String(lis.length), cid, coid, clz, ""); log("目录里没有未完成小节，退回 PCount.next"); return true; } catch (e) {}
+    }
+    return false;
+  }
+  function tick() {
+    try {
+      if (document.readyState !== "complete") return;
+      var now = Date.now();
+      if (S.href !== location.href) {
+        S.href = location.href; S.idleSince = 0; S.tries = 0; S.target = ""; S.cooldownUntil = now + 5000;
+      }
+      if (now < S.cooldownUntil) return;
+      refreshExpiredQr();
+      var done = sectionDone();
+      S.done = done;
+      var why = busyReason(done);
+      if (why) { S.idleSince = 0; S.why = why; return; }
+      S.why = "";
+      if (!S.idleSince) { S.idleSince = now; return; }
+      if (now - S.idleSince < (done ? DONE_IDLE_MS : IDLE_MS)) return;
+      if (S.jumps >= MAX_JUMPS) return;
+      var list = items(), idx = activeIndex(list);
+      if (idx < 0 || !list.length) return;
+      var target = null;
+      /* 先挑没被闯关锁住的小节，锁住的那种点了也只会弹提示 */
+      var locked = 0;
+      for (var pass = 0; pass < 2 && !target; pass++) {
+        for (var i = idx + 1; i < list.length; i++) {
+          if (countOf(list[i]) <= 0) continue;
+          var isLocked = /需完成之前闯关|闯关任务/.test(String(list[i].textContent || ""));
+          if (pass === 0 && isLocked) { locked++; continue; }
+          target = list[i];
+          break;
+        }
+      }
+      if (!target && locked) log("身后未完成的小节都被闯关任务锁着（" + locked + " 个），退回 PNext");
+      if (!target) {
+        if (S.tries === 0 && navByPCount()) { S.tries++; S.idleSince = 0; }
+        return;
+      }
+      if (S.target !== target.id) { S.target = target.id; S.tries = 0; }
+      if (S.tries >= MAX_TRIES) return;
+      S.tries++;
+      S.jumps++;
+      S.idleSince = 0;
+      try { target.scrollIntoView({ block: "center" }); } catch (e) {}
+      var label = String(target.innerText || "").replace(/\s+/g, " ").trim().slice(0, 24);
+      log("本节已无事可做，点下一小节：" + label + "（第 " + S.tries + " 次）");
+      var clickable = target.querySelector(".posCatalog_name") || target;
+      try { clickable.click(); } catch (e) { log("点击失败：" + (e && e.message)); }
+      S.cooldownUntil = now + RETRY_MS;
+    } catch (e) { log("异常：" + (e && e.message)); }
+  }
+  setInterval(tick, 3000);
+  setTimeout(tick, 8000);
+  log("已启用（空闲判定 " + (IDLE_MS / 1000) + "s）");
+})();
+

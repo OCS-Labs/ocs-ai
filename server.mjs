@@ -24,7 +24,7 @@ const USAGE_FILE = path.join(here, 'usage.log')
 // 用户脚本可能随升级改名（例如 OCS-5.8.0-鱼鱼版.user.js）。
 // 每次请求都重新扫描包目录下的 OCS-*.user.js，取「版本号最高，其次 mtime 最新」的一个；
 // 一个都扫不到时退回历史固定文件名，保证旧用法不炸。
-const USERSCRIPT_FALLBACK = 'OCS-5.6.1-鱼鱼版.user.js'
+const USERSCRIPT_FALLBACK = 'OCS-5.6.3-鱼鱼版.user.js'
 function resolveUserscript() {
   const cands = []
   try {
@@ -44,7 +44,7 @@ function resolveUserscript() {
   try {
     const full = path.join(here, USERSCRIPT_FALLBACK)
     const st = fs.statSync(full)
-    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.6.1', ver: 5006001 }
+    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.6.3', ver: 5006003 }
   } catch { return null }
 }
 
@@ -1240,6 +1240,61 @@ function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
 }
 
+// 秒 → mm:ss（超过 1 小时用 h:mm:ss）。纯函数，便于单测。
+function fmtFaceClock(sec) {
+  if (sec == null || sec === '') return ''
+  const n = Number(sec)
+  if (!Number.isFinite(n) || n < 0) return ''
+  const total = Math.floor(n)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const pad = (x) => String(x).padStart(2, '0')
+  return h > 0 ? h + ':' + pad(m) + ':' + pad(s) : pad(m) + ':' + pad(s)
+}
+
+// 把 face.mjs 采到的「弹窗那一刻的视频进度」渲染成几行文本。
+// 没有可读的 video 就返回空数组，由 faceProgressHtml 明确写「未采集到」——
+// 宁可说没采到，也不要在邮件里放一行看起来像进度的空壳。
+function formatFaceProgress(progress) {
+  if (!progress || typeof progress !== 'object') return []
+  const v = progress.video && typeof progress.video === 'object' ? progress.video : null
+  if (!v) return []
+  const out = []
+  const num = String(progress.chapterNumber || '').trim()
+  const chapter = String(progress.chapter || '').trim()
+  const title = chapter ? (num ? num + ' ' + chapter : chapter) : num
+  if (title) out.push('章节：' + title)
+  // duration=0 表示播放器还没读到时长，不能当成「00:00 的零长视频」；
+  // currentTime=0 同理，宁可在没时长时退回只报百分比。
+  const curSec = Number(v.currentTime)
+  const durSec = Number(v.duration)
+  const cur = Number.isFinite(curSec) && curSec > 0 ? fmtFaceClock(curSec) : ''
+  const dur = Number.isFinite(durSec) && durSec > 0 ? fmtFaceClock(durSec) : ''
+  const pctRaw = v.percent
+  const pct0 = pctRaw == null || pctRaw === '' ? NaN : Number(pctRaw)
+  const pct = Number.isFinite(pct0) ? Math.max(0, Math.min(100, Math.round(pct0))) : null
+  let line = ''
+  if (cur && dur) line = cur + ' / ' + dur
+  else if (cur) line = cur
+  else if (dur) line = '00:00 / ' + dur
+  if (line && pct != null) line += '（' + pct + '%）'
+  else if (!line && pct != null) line = pct + '%'
+  if (line) out.push('进度：' + line)
+  out.push('状态：' + (v.ended ? '已播放完' : (v.paused ? '已暂停' : '播放中')))
+  const t = Number(progress.capturedAt)
+  if (Number.isFinite(t) && t > 0) out.push('采集时间：' + isoLocal(t))
+  return out
+}
+
+function faceProgressHtml(progress) {
+  const lines = formatFaceProgress(progress)
+  const head = '<div style="margin:14px 0 0;padding:12px 14px;border:1px solid #eee;border-radius:8px;font-size:14px;line-height:1.8">'
+    + '<div style="font-weight:600;margin-bottom:4px">弹人脸识别时的视频进度</div>'
+  if (!lines.length) return head + '<div style="color:#999">未采集到视频进度（页面上没有可读的 video 元素）</div></div>'
+  return head + lines.map((x) => '<div>' + escapeHtml(x) + '</div>').join('') + '</div>'
+}
+
 // 发件箱槽位：main = 主发件箱；fallback = 兜底发件箱（26 号配好后自动接管）
 // 为什么在"发信"这一层兜底：四个账号四条 email 通道共用同一个发件箱，
 // 发件箱认证一失效就是四条通道同时失效（单点）。这里让它在失败时换第二个箱子重发。
@@ -1278,6 +1333,7 @@ async function emailOne(ch, imageUrl, meta, pngBuffer) {
     '<h3 style="margin:0 0 10px;font-size:17px">' + escapeHtml(FACE_TITLE(meta)) + '</h3>',
     '<p style="margin:0 0 12px;color:#444">' + escapeHtml(FACE_TIP) + '</p>',
     '<p style="margin:0 0 4px"><img src="cid:faceqr" alt="人脸验证二维码" style="width:240px;height:240px;border:1px solid #e5e5e5;border-radius:6px"></p>',
+    faceProgressHtml(meta && meta.progress),
     '<p style="margin:12px 0 0;color:#888;font-size:13px">发送时间：' + isoLocal() + '<br>账号：' + escapeHtml(acc) + '</p>',
     '</div>',
   ].join('')
@@ -1546,6 +1602,10 @@ const FACE_AUTO = {
   holdUntil: {},          // port -> 时间戳：退避窗口内不再碰同一张码，防止每 3 秒重试刷通道
   retries: {},            // port -> 当前这张码已经失败过几次
   retryKey: {},           // port -> 重试计数对应的指纹（换码即清零）
+  // —— 弹窗时的视频进度（2026-11-27）——
+  // 同一个「人脸采集请求」只记第一次被看到时的进度：后来重推的还是同一张验证请求，
+  // 用户被拦下的播放位置不因为他 10 分钟后才看手机而改变。
+  progressBySession: {},  // 会话 key -> { progress, lastSeenAt }
 }
 
 // 二维码指纹：src 里带 uuid / videojobid / realCollectTime，同一张码指纹稳定，
@@ -1634,6 +1694,10 @@ function pruneFaceRedeliver() {
   for (const k of Object.keys(FACE_AUTO.redeliver)) {
     const v = FACE_AUTO.redeliver[k]
     if (!v || (v.lastAt || 0) < cut) delete FACE_AUTO.redeliver[k]
+  }
+  for (const k of Object.keys(FACE_AUTO.progressBySession)) {
+    const v = FACE_AUTO.progressBySession[k]
+    if (!v || (v.lastSeenAt || 0) < cut) delete FACE_AUTO.progressBySession[k]
   }
 }
 
@@ -1776,6 +1840,24 @@ async function deliverOneFacePopup(detect, ac, nf) {
       log('face auto 取码失败（账号 ' + account + '）：' + (cap.error || '无 dataUrl'))
       return
     }
+    // 进度在「这个弹窗会话第一次被看到」时定格；重推复用同一份，不跟着时间漂。
+    // 同一段视频隔几天再弹一次，sessionKey 会撞上：所以用 lastSeenAt 判「还是不是同一次弹窗」，
+    // 中间断档超过 5 分钟就当成新的一次，重新采集。
+    const nowMs = Date.now()
+    const prevProg = FACE_AUTO.progressBySession[sessionKey]
+    const newEpisode = !prevProg || (nowMs - (prevProg.lastSeenAt || 0) > 5 * 60 * 1000)
+    const fresh = cap.progress || null
+    if (newEpisode) {
+      // 新一次弹窗：以这次采集为准；这次没采到就记空，绝不沿用上一段的进度。
+      FACE_AUTO.progressBySession[sessionKey] = { progress: fresh, lastSeenAt: nowMs }
+    } else if (prevProg) {
+      // 同一次弹窗的重推：进度定格在第一次看到时；第一次没采到、这次采到了才补上。
+      if (!prevProg.progress && fresh) prevProg.progress = fresh
+      prevProg.lastSeenAt = nowMs
+    }
+    meta.progress = (FACE_AUTO.progressBySession[sessionKey] || {}).progress || fresh || null
+    meta.courseId = String((meta.progress && meta.progress.courseId) || '')
+      || (cap.info && cap.info.pageUrl ? (String(cap.info.pageUrl).match(/courseId=(\d+)/) || [])[1] || '' : '')
     const png = dataUrlToBuffer(cap.dataUrl)
     const deliver = png
       ? await sendFaceQR(png, meta)
@@ -1811,11 +1893,10 @@ async function deliverOneFacePopup(detect, ac, nf) {
       rd.lastAt = Date.now()
       FACE_AUTO.lastSessionKey = sessionKey
     } else FACE_AUTO.lastError = String(deliver.detail || '')
-    meta.courseId = cap.info?.pageUrl ? (String(cap.info.pageUrl).match(/courseId=(\d+)/) || [])[1] || '' : ''
     FACE_STATE.last = {
       ts: Date.now(), tsLocal: isoLocal(), account: meta.account,
       via: cap.via, delivered: deliver.ok, deliverResult: deliver,
-      popup: cap.info, auto: true,
+      popup: cap.info, auto: true, progress: meta.progress,
       refreshed: Boolean(cap.refreshed), sessionKey: sessionKey, redeliverCount: rd.count,
     }
     log(`face auto via=${cap.via} account=${meta.account}${cap.refreshed ? '（已自动刷新二维码）' : ''} 送达=${deliver.ok ? deliver.via : deliver.detail}`)
@@ -2557,13 +2638,16 @@ render();
         FACE_STATE.last = { ts: Date.now(), tsLocal: isoLocal(), account: meta.account, via: 'none', delivered: false, deliverResult: null, error: detail }
         return json(res, 200, { ok: false, error: detail, cdpPorts: capPorts, tried: capTried }, req)
       }
+      // 手动取码也一样带上「此刻」的视频进度，邮件里人和码能对上位置。
+      meta.progress = cap.progress || null
+      meta.courseId = String((meta.progress && meta.progress.courseId) || '')
+        || (cap.info && cap.info.pageUrl ? (String(cap.info.pageUrl).match(/courseId=(\d+)/) || [])[1] || '' : '')
       const png = dataUrlToBuffer(cap.dataUrl)
       const deliver = png ? await sendFaceQR(png, meta) : { ok: false, via: 'none', latencyMs: 0, detail: 'data URL 解码失败' }
-      meta.courseId = cap.info?.pageUrl ? (String(cap.info.pageUrl).match(/courseId=(\d+)/) || [])[1] || '' : ''
       FACE_STATE.last = {
         ts: Date.now(), tsLocal: isoLocal(), account: meta.account,
         via: cap.via, delivered: deliver.ok, deliverResult: deliver,
-        popup: cap.info, refreshed: Boolean(cap.refreshed),
+        popup: cap.info, progress: meta.progress, refreshed: Boolean(cap.refreshed),
       }
       log(`face capture via=${cap.via} dataUrl=${cap.dataUrl.length}字${cap.refreshed ? '（已自动刷新二维码）' : ''} 送达=${deliver.ok ? deliver.via : deliver.detail}`)
       return json(res, 200, {
@@ -2575,6 +2659,7 @@ render();
         delivered: deliver.ok,
         deliver: deliver,
         info: cap.info,
+        progress: cap.progress || null,
       }, req)
     } catch (e) {
       log('face capture error: ' + e.message)

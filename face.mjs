@@ -281,9 +281,97 @@ export async function findFacePopup(port) {
   }
 }
 
+// 弹窗那一刻的「视频进度」：章节名 + 视频 currentTime/duration。
+// 超星把播放器塞在 iframe 里（top > mooc-ans cards > ananas video），顶层 document
+// 取不到 <video>，所以按深度递归 contentDocument；跨域 iframe（如字幕桥）会抛
+// SecurityError，必须逐个 try/catch，不能因为一个跨域框就整段失败。
+const VIDEO_PROGRESS_EXPR = String.raw`(() => {
+  const findVideo = (doc, depth) => {
+    if (!doc || depth > 3) return null;
+    let vids = null;
+    try { vids = doc.querySelectorAll('video'); } catch (e) { vids = null; }
+    if (vids) {
+      for (let i = 0; i < vids.length; i++) {
+        const v = vids[i];
+        const d = Number(v.duration);
+        if (isFinite(d) && d > 0.5) return v;
+      }
+    }
+    let frames = null;
+    try { frames = doc.querySelectorAll('iframe'); } catch (e) { frames = null; }
+    if (frames) {
+      for (let i = 0; i < frames.length; i++) {
+        let inner = null;
+        try { inner = frames[i].contentDocument; } catch (e) { inner = null; }
+        if (!inner) continue;
+        const hit = findVideo(inner, depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const v = findVideo(document, 0);
+  const out = { capturedAt: Date.now(), pageUrl: location.href, chapter: '', chapterNumber: '', chapterId: '', courseId: '', video: null };
+  try {
+    const m = String(location.href).match(/[?&]courseId=(\d+)/);
+    if (m) out.courseId = m[1];
+  } catch (e) {}
+  try {
+    const active = document.querySelector('.posCatalog_select.posCatalog_active');
+    if (active) {
+      out.chapterId = String(active.id || '').replace(/^cur/, '');
+      const bar = active.querySelector('.posCatalog_sbar');
+      if (bar) out.chapterNumber = String(bar.textContent || '').replace(/\s+/g, ' ').trim();
+      const name = active.querySelector('.posCatalog_name');
+      if (name) {
+        // 直接取 .posCatalog_name 的 text 会把章节号 em 也带进来，先 clone 再摘掉。
+        const clone = name.cloneNode(true);
+        const dup = clone.querySelector('.posCatalog_sbar');
+        if (dup && dup.parentNode) dup.parentNode.removeChild(dup);
+        out.chapter = String(clone.textContent || '').replace(/\s+/g, ' ').trim();
+      }
+    }
+  } catch (e) {}
+  if (v) {
+    const d = Number(v.duration);
+    const c = Number(v.currentTime);
+    const dur = isFinite(d) && d > 0 ? d : 0;
+    const cur = isFinite(c) && c > 0 ? c : 0;
+    out.video = {
+      currentTime: cur,
+      duration: dur,
+      paused: !!v.paused,
+      ended: !!v.ended,
+      readyState: Number(v.readyState) || 0,
+      // 时长还没读出来时不要报 0%，否则邮件会把「未知」写成「一点没看」。
+      percent: dur > 0 ? Math.max(0, Math.min(100, Math.round((cur / dur) * 100))) : null,
+    };
+  }
+  return out;
+})()`
+
+// 专门采集视频进度（不碰二维码）。取不到（没有超星页面 / 跨域全挡 / 页面还没有 video）
+// 返回 null，调用方按「未采集到」展示，绝不能让进度采集失败拖垮取码。
+export async function collectVideoProgress(port) {
+  const targets = await listTargets(port)
+  const target = pickFaceTarget(targets)
+  if (!target) return null
+  const ws = await CdpSession.connect(target.webSocketDebuggerUrl)
+  try {
+    // 进度是附带信息，别让一个卡住的 iframe 拖慢取码：给它比普通 CDP 更短的超时。
+    const v = await evalInPage(ws, VIDEO_PROGRESS_EXPR, 4000)
+    if (!v || typeof v !== 'object') return null
+    return { ...v, pageUrl: v.pageUrl || target.url }
+  } catch {
+    return null
+  } finally {
+    ws.close()
+  }
+}
+
 // 在页面里求一段表达式的值（检测、点刷新都走这里，省得每处各自连一次 WS）
-async function evalInPage(ws, expression) {
-  const res = await ws.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+async function evalInPage(ws, expression, timeoutMs = CDP_TIMEOUT) {
+  const res = await ws.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs)
   if (res && res.exceptionDetails) {
     const d = res.exceptionDetails
     throw new Error('页面脚本报错：' + ((d.exception && d.exception.description) || d.text || '未知'))
@@ -429,11 +517,16 @@ export async function captureFaceQr(port, opts = {}) {
   const refreshFlag = Boolean(refreshed && refreshed.ready)
   const refreshObj = refreshed || null
   if (!info.found) return { found: false, refreshed: refreshFlag, refresh: refreshObj, info }
+  // 取码的同时把「弹窗那一刻的视频进度」采下来：人脸弹窗弹出时播放器通常已被暂停，
+  // 这时读到的 currentTime 就是用户被拦下的位置。采集失败只回 null，绝不影响取码。
+  let progress = null
+  try { progress = await collectVideoProgress(port) } catch {}
+  const withProgress = (o) => ({ ...o, progress })
   const src = String(info.src || '')
 
   // 1) src 就是内嵌图片数据 → 原图直出（无损）
   if (src.startsWith('data:image/')) {
-    return { found: true, dataUrl: src, via: 'src-data', refreshed: refreshFlag, refresh: refreshObj, info }
+    return withProgress({ found: true, dataUrl: src, via: 'src-data', refreshed: refreshFlag, refresh: refreshObj, info })
   }
 
   const targets = await listTargets(port)
@@ -454,7 +547,7 @@ export async function captureFaceQr(port, opts = {}) {
   if (absSrc && target) {
     try {
       const dataUrl = await fetchWithPageCookies(port, target, absSrc)
-      return { found: true, dataUrl, via: 'src-fetch', refreshed: refreshFlag, refresh: refreshObj, info }
+      return withProgress({ found: true, dataUrl, via: 'src-fetch', refreshed: refreshFlag, refresh: refreshObj, info })
     } catch (e) {
       // 别静默吞掉：兜底到截屏后如果也失败，这条原因要能回给前端看
       fetchErr = String((e && e.message) || e)
@@ -474,7 +567,7 @@ export async function captureFaceQr(port, opts = {}) {
       }
       const shot = await ws.call('Page.captureScreenshot', { format: 'png', clip })
       if (shot && shot.data) {
-        return { found: true, dataUrl: 'data:image/png;base64,' + shot.data, via: 'screenshot', refreshed: refreshFlag, refresh: refreshObj, info }
+        return withProgress({ found: true, dataUrl: 'data:image/png;base64,' + shot.data, via: 'screenshot', refreshed: refreshFlag, refresh: refreshObj, info })
       }
     } finally {
       ws.close()
@@ -488,7 +581,7 @@ export async function captureFaceQr(port, opts = {}) {
   if (info.expired) bits.push('二维码已失效（出现「二维码已失效」遮罩）')
   if (fetchErr) bits.push('取原图失败：' + fetchErr)
   if (!(info.visible && info.w > 10 && info.h > 10)) bits.push('元素矩形无效，截屏兜底也走不到')
-  return {
+  return withProgress({
     found: true,
     dataUrl: '',
     via: 'none',
@@ -496,7 +589,7 @@ export async function captureFaceQr(port, opts = {}) {
     refresh: refreshObj,
     error: bits.length ? bits.join('；') : '未知原因，取不到二维码',
     info,
-  }
+  })
 }
 
 // 单独跑：node face.mjs 9223          取码（失效会自动点刷新）

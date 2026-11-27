@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
-const distPath = process.argv[2] ? path.resolve(process.argv[2]) : path.join(repo, 'OCS-5.6.1-鱼鱼版.user.js');
+const distPath = process.argv[2] ? path.resolve(process.argv[2]) : path.join(repo, 'OCS-5.6.3-鱼鱼版.user.js');
 const raw = fs.readFileSync(distPath, 'utf8');
 const MARK = '/* ================= 视频死链自愈';
 const at = raw.indexOf(MARK);

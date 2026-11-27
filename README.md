@@ -32,7 +32,7 @@
 | `mailer.mjs` | 零依赖 SMTP 发信（Node 原生 `net`/`tls`）：给「QQ 邮箱」渠道发内嵌二维码的邮件；凭证只从 DPAPI 或环境变量读，代码里没有任何账号 |
 | `config.json` | 配置：`apiKey` / `port` / `answerModel` / 计价 |
 | `node/node.exe` | 官方 Node.js v24 运行时（OpenJS Foundation 数字签名） |
-| `OCS-5.6.1-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.1，MIT，作者 enncy） |
+| `OCS-5.6.3-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.3，MIT，作者 enncy） |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
 | `watchdog.vbs` | 每 10 分钟健康检查，挂了自动拉起 |
 | `report-watch.mjs` | 观看进度上报看门狗：CDP 旁听 `/mooc-ans/multimedia/log/`，连续 2 次异常即告警（只读，不碰播放） |
@@ -73,12 +73,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.1 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.3 的改动就在该文件开头。
 
 ## 许可
 
 - 本仓库自有代码（`server.mjs`、安装脚本、文档）：MIT，见 `LICENSE`；
-- 打包的 `OCS-5.6.1-鱼鱼版.user.js`（鱼鱼补丁版 5.6.1）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
+- 打包的 `OCS-5.6.3-鱼鱼版.user.js`（鱼鱼补丁版 5.6.3）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
 - 打包的 `node.exe`：MIT，OpenJS Foundation。
 
 ## 声明
