@@ -52,7 +52,7 @@
 | `docs/故障速查-启动URL串号.md` | 故障速查：扫码登录成功却被踢回登录页（脱敏版，含 `refresh-boot-url.mjs` 用法） |
 | `docs/维护记录-2026-11-26.md` | 当日维护记录：accD 12.2 测验取证（本次不修）、四浏览器脚本同步、fallback 发件槽结论 |
 | `mobile-monitor/` | 手机监控方案（**纯文档，未实现**）：`README.md` 已定决策与已知事实、`PLAN.md` 背景、`EXECUTION.md` 执行手册（P0–P5、安全约束、测试与回滚） |
-| `scripts/` | 发布自动化：`nightly.ps1`（夜间包装器，忙则顺延）/ `publish.ps1`（生成 `release-pending/` 待批准包）/ `approve-publish.ps1`（人工批准后 commit + SSH push + 轮询 tag）/ `register-task.ps1`（注册 23:00 计划任务）；`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 通知通道（凭证在 DPAPI，不入库）；`setup-deploy-key.ps1` 生成 deploy key |
+| `scripts/` | 发布自动化：`nightly.ps1`（夜间包装器，忙则顺延）/ `publish.ps1`（生成 `release-pending/` 待批准包）/ `approve-publish.ps1`（人工批准后 commit + SSH push + 轮询 tag）/ `register-task.ps1`（注册 23:00 计划任务）；`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 通知通道（凭证在 DPAPI，不入库）；`setup-deploy-key.ps1` 生成 deploy key；`verify-hashes.mjs` 哈希表自检（`--all` 查漏收、`--update` 就地改写、`--json` 给 CI 与 PowerShell） |
 | `.github/workflows/release-gate.yml` | 云端发布闸门：隐私门禁 → 版本一致性 → 单测 → 打 tag / 建 Release |
 
 > 说明：本机调试用的临时探针/看护脚本（CDP 采样、二维码寿命统计等）放在 `.watch/`，已被 `.gitignore` 忽略、**不入库**；`docs/` 里提到 `.watch/*.mjs` 指的就是这些本地脚本，按文中描述可重写。
@@ -73,7 +73,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.3 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.4 的改动就在该文件开头。
 
 ## 许可
 
