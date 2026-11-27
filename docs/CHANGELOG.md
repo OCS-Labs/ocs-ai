@@ -14,7 +14,7 @@
   - 退出码：0 一致 / 1 有不一致或缺失 / 2 自身故障（找不到表格、表格格式变了）。
   - 验证：新脚本先在既有仓库上跑出 `rows=128 ok=128 mismatch=0 missing=0`（与 v2.1.3 提交前的人工核对结果一致，说明逻辑等价）；再把自身哈希写进表后复跑 `rows=129 ok=129`；`--all` 在受限环境里因 `spawnSync git EPERM` 正确降级为一条警告 + exit 0，没有误判为故障。
   - 未做（有意）：没有把自检接进 `.github/workflows/release-gate.yml`——CI 里多一步会因为「改文件忘同步哈希」直接把发布卡住，先把工具养稳、观察几轮再决定是否上闸。
-  - 同批修掉的仓库卫生问题：`git archive` / 全新克隆出来的字节与哈希表对不上两份文件——`face.html` 没有显式行尾规则（`text=auto` + `core.autocrlf=true` 导出成 CRLF，工作区是 LF），`scripts/rename-userscript.ps1` 受 `*.ps1 eol=crlf` 约束、工作区却是 LF。处理：`.gitattributes` 增加 `*.html text eol=lf`，工作区的 `rename-userscript.ps1` 改回 CRLF，哈希表据此重算。现在「解压发布包 → 跑 `verify-hashes`」能直接自证与仓库一致。
+  - 同批修掉的仓库卫生问题：`git archive` / 全新克隆出来的字节与哈希表对不上两份文件——`face.html` / `monitor/public/index.html` 没有显式行尾规则（`text=auto` + `core.autocrlf=true` 导出成 CRLF，工作区是 LF），`scripts/rename-userscript.ps1` 受 `*.ps1 eol=crlf` 约束、工作区却是 LF。处理：`.gitattributes` 增加 `*.html text eol=lf`，工作区的 `rename-userscript.ps1` 改回 CRLF，哈希表据此重算。现在「解压发布包 → 跑 `verify-hashes`」能直接自证与仓库一致。
   - 是否需重启：否。
 
 ### v2.1.3
