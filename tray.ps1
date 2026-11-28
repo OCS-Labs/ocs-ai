@@ -256,7 +256,7 @@ function Show-ModelSettings {
     if (-not $cfgObj.providers) { $cfgObj | Add-Member -NotePropertyName providers -NotePropertyValue @() -Force }
     $script:provList = New-Object System.Collections.ArrayList
     foreach ($p in @($cfgObj.providers)) {
-        if ($p) { [void]$script:provList.Add([pscustomobject]@{ name = [string]$p.name; baseUrl = [string]$p.baseUrl; model = [string]$p.model; apiKey = [string]$p.apiKey; enabled = [bool]$p.enabled }) }
+        if ($p) { [void]$script:provList.Add([pscustomobject]@{ name = [string]$p.name; baseUrl = [string]$p.baseUrl; model = [string]$p.model; apiKey = [string]$p.apiKey; enabled = [bool]$p.enabled; hardModel = [string]$p.hardModel; vision = ([bool]$p.vision) }) }
     }
     $activeName = [string]$cfgObj.activeProvider
 
@@ -287,6 +287,20 @@ function Show-ModelSettings {
     $rbUse.Location = New-Object System.Drawing.Point(200, 216)
     $rbUse.Size = New-Object System.Drawing.Size(120, 22)
 
+    # 默认线路（config.json 顶层 apiKey/upstream）：只读展示，不在 providers 列表里
+    $dlBase = [string]$cfgObj.upstream
+    if (-not $dlBase) { $dlBase = 'https://api.deepseek.com' }
+    $dlEasy = [string]$cfgObj.model
+    if (-not $dlEasy) { $dlEasy = 'deepseek-flash' }
+    $dlHard = [string]$cfgObj.hardModel
+    $dlKey = [string]$cfgObj.apiKey
+    $lblDefault = New-Object System.Windows.Forms.Label
+    $lblDefault.Text = ('默认线路（只读）：' + $dlEasy + $(if ($dlHard) { ' / 准 ' + $dlHard } else { '' }) + ' · ' + $(if ($dlKey) { '密钥已配' } else { '密钥未配' }))
+    $lblDefault.Location = New-Object System.Drawing.Point(200, 320)
+    $lblDefault.Size = New-Object System.Drawing.Size(330, 46)
+    $lblDefault.ForeColor = [System.Drawing.Color]::Black
+    $lblDefault.Font = New-Object System.Drawing.Font('Microsoft YaHei', 10, [System.Drawing.FontStyle]::Bold)
+
     $btnAdd = New-Object System.Windows.Forms.Button; $btnAdd.Text = '添加'; $btnAdd.Location = New-Object System.Drawing.Point(16, 326); $btnAdd.Size = New-Object System.Drawing.Size(80, 28)
     $btnDel = New-Object System.Windows.Forms.Button; $btnDel.Text = '删除'; $btnDel.Location = New-Object System.Drawing.Point(104, 326); $btnDel.Size = New-Object System.Drawing.Size(80, 28)
     $btnPreset = New-Object System.Windows.Forms.Button; $btnPreset.Text = '千问预设'; $btnPreset.Location = New-Object System.Drawing.Point(200, 250); $btnPreset.Size = New-Object System.Drawing.Size(100, 26)
@@ -306,18 +320,20 @@ function Show-ModelSettings {
     $status.Size = New-Object System.Drawing.Size(520, 40)
 
     $load = {
+        $prevSuppress = $script:suppress
         $script:suppress = $true
-        $lb.Items.Clear()
-        foreach ($p in $script:provList) { [void]$lb.Items.Add($p.name + $(if ($p.enabled) { '  ✔' } else { '' })) }
-        $script:suppress = $false
-        if ($script:provList.Count -gt 0) {
-            if ($lb.SelectedIndex -lt 0) { $lb.SelectedIndex = 0 }
-            $p = $script:provList[$lb.SelectedIndex]
-            $tbName.Text = $p.name; $tbModel.Text = $p.model; $tbUrl.Text = $p.baseUrl; $tbKey.Text = $p.apiKey
-            $rbUse.Checked = [bool]$p.enabled
-        } else {
-            $tbName.Text = ''; $tbModel.Text = ''; $tbUrl.Text = ''; $tbKey.Text = ''; $rbUse.Checked = $false
-        }
+        try {
+            $lb.Items.Clear()
+            foreach ($p in $script:provList) { [void]$lb.Items.Add($p.name + $(if ($p.enabled) { '  ✔' } else { '' })) }
+            if ($script:provList.Count -gt 0 -and $lb.Items.Count -gt 0) {
+                if ($lb.SelectedIndex -lt 0) { $lb.SelectedIndex = 0 }
+                $p = $script:provList[$lb.SelectedIndex]
+                $tbName.Text = $p.name; $tbModel.Text = $p.model; $tbUrl.Text = $p.baseUrl; $tbKey.Text = $p.apiKey
+                $rbUse.Checked = [bool]$p.enabled
+            } else {
+                $tbName.Text = ''; $tbModel.Text = ''; $tbUrl.Text = ''; $tbKey.Text = ''; $rbUse.Checked = $false
+            }
+        } finally { $script:suppress = $prevSuppress }
     }
     $commit = {
         if ($script:suppress) { return }
@@ -329,12 +345,14 @@ function Show-ModelSettings {
         $lb.Items[$i] = $p.name + $(if ($p.enabled) { '  ✔' } else { '' })
     }
 
-    $lb.Add_SelectedIndexChanged({ $load.Invoke() })
+    # 守卫：$load 自己会 Items.Clear() 并改 SelectedIndex，会反过来触发本事件；
+    # 不挡就是无限递归 → StackOverflow 直接杀掉托盘进程（2026-11-28 实测复现）。
+    $lb.Add_SelectedIndexChanged({ if (-not $script:suppress) { $load.Invoke() } })
     $tbName.Add_Leave($commit); $tbModel.Add_Leave($commit); $tbUrl.Add_Leave($commit); $tbKey.Add_Leave($commit)
     $rbUse.Add_CheckedChanged($commit)
 
     $btnAdd.Add_Click({
-        [void]$script:provList.Add([pscustomobject]@{ name = '新模型'; baseUrl = 'https://api.deepseek.com'; model = 'deepseek-flash'; apiKey = ''; enabled = $false })
+        [void]$script:provList.Add([pscustomobject]@{ name = '新模型'; baseUrl = 'https://api.deepseek.com'; model = 'deepseek-flash'; apiKey = ''; enabled = $false; hardModel = ''; vision = $false })
         $load.Invoke()
         $lb.SelectedIndex = $script:provList.Count - 1
     })
@@ -374,7 +392,7 @@ function Show-ModelSettings {
         } catch { $status.ForeColor = [System.Drawing.Color]::Firebrick; $status.Text = ('保存失败：' + $_.Exception.Message) }
     })
 
-    foreach ($c in @($lb, $lblName, $tbName, $lblModel, $tbModel, $lblUrl, $tbUrl, $lblKey, $tbKey, $rbUse, $btnAdd, $btnDel, $btnPreset, $btnPreset2, $btnTest, $btnSave, $tip, $status)) {
+    foreach ($c in @($lb, $lblName, $tbName, $lblModel, $tbModel, $lblUrl, $tbUrl, $lblKey, $tbKey, $rbUse, $lblDefault, $btnAdd, $btnDel, $btnPreset, $btnPreset2, $btnTest, $btnSave, $tip, $status)) {
         $f.Controls.Add($c)
     }
     $script:suppress = $false

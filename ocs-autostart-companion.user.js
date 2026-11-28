@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         OCS 自动开始学习（companion）
 // @namespace    https://github.com/ocs-ai-helper/ocs-autostart-companion
-// @version      1.1.0
-// @description  ① 无人值守时自动点掉 OCS 官方脚本的「是否开始自动学习当前章节？」确认框（只点官方确认按钮，等价于手点）；② 防失焦保活：覆盖 document 可见性/焦点判定并每 15s 派发一次合成鼠标活动，避免鼠标移出窗口后超星暂停视频。不改官方脚本本体。
+// @version      1.4.0
+// @description  ① 无人值守时自动点掉 OCS 官方脚本的「是否开始自动学习当前章节？」确认框（只点官方确认按钮，等价于手点）；② 防失焦保活：覆盖 document 可见性/焦点判定并每 15s 派发一次合成鼠标活动，避免鼠标移出窗口后超星暂停视频；③ 右下角「答题模型」浮标（省 / 自动 / 准，可拖动、双击复位、只在外层页面显示），点一下切中继的答题模型，简单题用 flash 省钱、难题用 pro 保准。不改官方脚本本体。
 // @author       OCS-AI答题包
 // @match        *://*.chaoxing.com/*
 // @match        *://chaoxing.com/*
@@ -14,6 +14,9 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
+// @connect      localhost
 // ==/UserScript==
 
 /*
@@ -681,6 +684,548 @@
     } catch (e) { /* ignore */ }
   }
 
+  /* ---------------- ③ 答题模型浮标（省 / 自动 / 准） ---------------- */
+
+  // 为什么不去改 OCS 官方浮窗：官方 UI 在 closed shadow root 里、由打包后的 Vue
+  // 渲染，往里塞节点既要跟它抢 DOM，又会在官方脚本更新后消失。这里自建一个独立
+  // 浮标，只通过中继的 /mode 接口切答题模型，和官方 UI 互不干扰。
+  // 为什么不用 fetch：学习通是 https，页面里请求 http://127.0.0.1 属于混合内容，
+  // 会被浏览器直接拦掉；必须用 GM_xmlhttpRequest（跨域走管理器，不受混合内容限制）。
+  const RELAY_KEY = 'ocsRelayBase';
+  const WIDGET_KEY = 'ocsModeWidget';
+  const DEFAULT_RELAY = 'http://127.0.0.1:8787';
+  const MODE_TIMEOUT_MS = 8000;
+  const MODE_POLL_MS = 15000;
+  const MODE_SHORT = { easy: '省', auto: '自动', hard: '准' };
+  const POS_KEY = 'ocsModeWidgetPos';   // 浮标位置（拖动后记住，下次打开还在原地）
+
+  let widgetEnabled = readWidgetEnabled();
+  let widgetHost = null;
+  let widgetRoot = null;
+  let widgetTimer = null;
+  // providers = 中继返回的供应商清单（脱敏），provider = 浮窗选的（''=默认线路），providerActive = 实际生效的那家
+  let modeState = { ok: false, mode: 'auto', label: '', hint: '', busy: false, old: false, provider: '', providerActive: '', providers: [] };
+
+  function relayBase() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const v = String(GM_getValue(RELAY_KEY, '') || '').trim();
+        if (v) return v.replace(/\/+$/, '');
+      }
+    } catch (e) { /* ignore */ }
+    return DEFAULT_RELAY;
+  }
+
+  function readWidgetEnabled() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const v = GM_getValue(WIDGET_KEY, true);
+        return v === undefined || v === null ? true : Boolean(v);
+      }
+    } catch (e) { /* ignore */ }
+    return true;
+  }
+
+  // 统一请求口：优先 GM_xmlhttpRequest（能发 http://127.0.0.1），没有就退回 fetch
+  function relayRequest(path, options, cb) {
+    const method = (options && options.method) || 'GET';
+    const body = options && options.body;
+    const url = relayBase() + path;
+    const headers = body ? { 'content-type': 'application/json' } : {};
+    let settled = false;
+    const done = (err, res) => {
+      if (settled) return;
+      settled = true;
+      cb(err, res);
+    };
+    if (typeof GM_xmlhttpRequest === 'function') {
+      try {
+        GM_xmlhttpRequest({
+          method: method,
+          url: url,
+          headers: headers,
+          data: body ? JSON.stringify(body) : undefined,
+          timeout: MODE_TIMEOUT_MS,
+          onload: function (res) {
+            let data = null;
+            try { data = JSON.parse(res.responseText); } catch (e) { data = null; }
+            done(null, { status: res.status, data: data });
+          },
+          onerror: function () { done(new Error('network')); },
+          ontimeout: function () { done(new Error('timeout')); },
+        });
+        return;
+      } catch (e) { /* 管理器不支持时继续走 fetch */ }
+    }
+    try {
+      const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, MODE_TIMEOUT_MS) : null;
+      fetch(url, {
+        method: method,
+        headers: headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctl ? ctl.signal : undefined,
+      }).then(function (r) {
+        return r.text().then(function (t) {
+          let data = null;
+          try { data = JSON.parse(t); } catch (e) { data = null; }
+          done(null, { status: r.status, data: data });
+        });
+      }).catch(function (e) { done(e); }).then(function () {
+        if (timer) clearTimeout(timer);
+      });
+    } catch (e) {
+      done(e);
+    }
+  }
+
+  const WIDGET_CSS =
+    ':host{all:initial}' +
+    '.pill{position:fixed;right:16px;bottom:16px;z-index:2147483600;max-width:calc(100vw - 24px);' +
+    'font:12px/1.4 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif;' +
+    'background:rgba(28,30,36,.92);color:#e8eaef;border-radius:12px;padding:8px 10px;' +
+    'box-shadow:0 6px 20px rgba(0,0,0,.28);user-select:none;min-width:132px}' +
+    '.head{display:flex;align-items:center;gap:6px;margin-bottom:6px;cursor:move;touch-action:none}' +
+    '.dot{width:7px;height:7px;border-radius:50%;background:#8b8f98;flex:none}' +
+    '.dot.ok{background:#3ecf8e}.dot.bad{background:#f0616d}' +
+    '.ttl{flex:1;font-weight:600;letter-spacing:.3px;white-space:nowrap}' +
+    '.fold{cursor:pointer;background:none;border:0;color:#9aa0ab;font-size:13px;padding:0 2px;line-height:1}' +
+    '.sel{width:100%;margin:0 0 6px;box-sizing:border-box;cursor:pointer;border:1px solid rgba(255,255,255,.14);' +
+    'background:rgba(255,255,255,.06);color:#d8dbe2;border-radius:7px;padding:3px 4px;font-size:11px;max-width:190px}' +
+    '.sel:disabled{opacity:.5;cursor:not-allowed}' +
+    '.btns{display:flex;gap:4px}' +
+    '.btns button{flex:1;cursor:pointer;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);' +
+    'color:#d8dbe2;border-radius:7px;padding:4px 0;font-size:12px;transition:background .15s,color .15s}' +
+    '.btns button:hover{background:rgba(255,255,255,.14)}' +
+    '.btns button.on{background:#3b82f6;border-color:#3b82f6;color:#fff;font-weight:600}' +
+    '.btns button[disabled]{opacity:.45;cursor:not-allowed}' +
+    '.hint{margin-top:6px;color:#9aa0ab;font-size:11px;max-width:190px;word-break:break-all}' +
+    '.collapsed .btns,.collapsed .hint{display:none}' +
+    '.collapsed .head{margin-bottom:0}';
+
+  function el(tag, cls, txt) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (txt !== undefined) n.textContent = txt;
+    return n;
+  }
+
+  // 节点引用直接存下来（不用 querySelector）：既少一次 DOM 查询，也让它能在
+  // 没有真实浏览器的自测环境里跑通。
+  const refs = { pill: null, dot: null, hint: null, fold: null, gear: null, sel: null, btns: [] };
+
+  /* ---------------- 浮标位置：拖动 + 记忆 ---------------- */
+
+  // 为什么需要拖动：OCS 页面右下角本身就有官方浮窗/重播按钮，固定挂在右下角必然
+  // 互相压住 —— 压住上层就点不到下面的模式按钮。所以位置改成用户自己摆，并记在
+  // GM 存储里，下次进页面还在原地；双击标题栏回到默认位置。
+  let dragState = null;
+  let dragEndAt = 0;   // 拖动刚结束的时间点，用来吞掉随之而来的误触 click
+
+  // 学习通页面是 iframe 套 iframe，脚本会在每一层都注入一次；如果每层都画一个浮标，
+  // 各层的右下角在同一块屏幕上叠加，看起来就是"两个浮标重叠、点不准"。
+  // 所以只让最外层窗口画浮标（document-start 时 window.top 跨域会抛错，此时按"不是顶层"处理）。
+  function isTopFrame() {
+    try {
+      if (typeof window === 'undefined' || !window) return true;
+      const top = window.top;
+      if (!top) return true;
+      return top === window || top === window.self;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function readPos() {
+    try {
+      if (typeof GM_getValue === 'function') {
+        const raw = GM_getValue(POS_KEY, '');
+        if (raw && typeof raw === 'string') {
+          const o = JSON.parse(raw);
+          if (o && isFinite(o.left) && isFinite(o.top)) return { left: o.left, top: o.top };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function savePos(pos) {
+    try {
+      if (typeof GM_setValue === 'function') GM_setValue(POS_KEY, pos ? JSON.stringify(pos) : '');
+    } catch (e) { /* ignore */ }
+  }
+
+  function clampPos(left, top) {
+    const vw = (typeof window !== 'undefined' && window && window.innerWidth) || 1024;
+    const vh = (typeof window !== 'undefined' && window && window.innerHeight) || 768;
+    const w = (refs.pill && refs.pill.offsetWidth) || 150;
+    const h = (refs.pill && refs.pill.offsetHeight) || 72;
+    const maxLeft = Math.max(0, vw - w - 4);
+    const maxTop = Math.max(0, vh - h - 4);
+    return {
+      left: Math.min(Math.max(0, left), maxLeft),
+      top: Math.min(Math.max(0, top), maxTop),
+    };
+  }
+
+  function applyPos(pos) {
+    if (!refs.pill || !refs.pill.style) return;
+    if (!pos) {
+      refs.pill.style.left = '';
+      refs.pill.style.top = '';
+      refs.pill.style.right = '';
+      refs.pill.style.bottom = '';
+      return;
+    }
+    const p = clampPos(pos.left, pos.top);
+    refs.pill.style.left = p.left + 'px';
+    refs.pill.style.top = p.top + 'px';
+    refs.pill.style.right = 'auto';
+    refs.pill.style.bottom = 'auto';
+  }
+
+  function bindDrag(head) {
+    if (!head || !head.addEventListener) return;
+    const THRESHOLD = 4;   // 小于 4px 算点击，不算拖动
+
+    const onMove = function (ev) {
+      if (!dragState) return;
+      const pt = (ev.touches && ev.touches[0]) ? ev.touches[0] : ev;
+      if (!pt || pt.clientX === undefined) return;
+      const dx = pt.clientX - dragState.x;
+      const dy = pt.clientY - dragState.y;
+      if (!dragState.moved && Math.abs(dx) + Math.abs(dy) < THRESHOLD) return;
+      dragState.moved = true;
+      dragState.pos = clampPos(dragState.left + dx, dragState.top + dy);
+      applyPos(dragState.pos);
+      if (ev.cancelable) ev.preventDefault();
+    };
+
+    const onUp = function () {
+      if (!dragState) return;
+      const moved = dragState.moved;
+      const pos = dragState.pos;
+      dragState = null;
+      if (document && document.removeEventListener) {
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('mouseup', onUp, true);
+        document.removeEventListener('touchmove', onMove, true);
+        document.removeEventListener('touchend', onUp, true);
+      }
+      if (moved && pos) {
+        savePos(pos);
+        dragEndAt = Date.now();
+      }
+    };
+
+    const onDown = function (ev) {
+      if (ev && ev.button !== undefined && ev.button !== 0) return;
+      const pt = (ev.touches && ev.touches[0]) ? ev.touches[0] : ev;
+      if (!pt || pt.clientX === undefined) return;
+      const rect = (refs.pill && refs.pill.getBoundingClientRect)
+        ? refs.pill.getBoundingClientRect()
+        : { left: 0, top: 0 };
+      dragState = { x: pt.clientX, y: pt.clientY, left: rect.left || 0, top: rect.top || 0, moved: false, pos: null };
+      if (document && document.addEventListener) {
+        document.addEventListener('mousemove', onMove, true);
+        document.addEventListener('mouseup', onUp, true);
+        document.addEventListener('touchmove', onMove, { capture: true, passive: false });
+        document.addEventListener('touchend', onUp, true);
+      }
+    };
+
+    head.addEventListener('mousedown', onDown, true);
+    head.addEventListener('touchstart', onDown, { capture: true, passive: false });
+    // 双击标题栏 = 回到默认右下角（万一拖到犄角旮旯找不回来）
+    head.addEventListener('dblclick', function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      savePos(null);
+      applyPos(null);
+    }, true);
+  }
+
+  function buildWidget() {
+    if (!document || !document.body) return;
+    if (widgetHost && widgetHost.parentNode) return;
+    // 同一页面被重复注入时（SPA 路由切换、油猴二次执行），旧浮标还留在 DOM 里，
+    // 两个浮标叠在同一个右下角 → 看起来"重叠"、点到的可能是旧的。先把旧的摘掉。
+    try {
+      const olds = document.querySelectorAll ? document.querySelectorAll('#ocs-answer-mode-widget') : [];
+      for (let i = 0; i < olds.length; i++) {
+        if (olds[i] && olds[i].parentNode) olds[i].parentNode.removeChild(olds[i]);
+      }
+    } catch (e) { /* ignore */ }
+    widgetHost = document.createElement('div');
+    widgetHost.id = 'ocs-answer-mode-widget';
+    widgetHost.style.cssText = 'all:initial;position:fixed;right:0;bottom:0;z-index:2147483600;';
+    widgetRoot = widgetHost.attachShadow ? widgetHost.attachShadow({ mode: 'open' }) : null;
+    if (!widgetRoot) widgetRoot = widgetHost; // 老内核没有 shadow DOM：直接插（可能被页面 CSS 干扰，但能用）
+
+    const style = el('style');
+    style.textContent = WIDGET_CSS;
+    widgetRoot.appendChild(style);
+
+    const pill = el('div', 'pill');
+    const head = el('div', 'head');
+    const dot = el('span', 'dot');
+    const ttl = el('span', 'ttl', '答题模型');
+    const gear = el('button', 'fold', '⚙');
+    gear.setAttribute('title', '打开中继设置页：加供应商 / 填密钥 / 测连通');
+    const fold = el('button', 'fold', '–');
+    fold.setAttribute('title', '折叠/展开');
+    head.appendChild(dot);
+    head.appendChild(ttl);
+    head.appendChild(gear);
+    head.appendChild(fold);
+
+    const btns = el('div', 'btns');
+    const mk = (mode, label, title) => {
+      const b = el('button', '', label);
+      b.setAttribute('data-mode', mode);
+      b.setAttribute('title', title);
+      b.addEventListener('click', function (ev) {
+        if (Date.now() - dragEndAt < 300) return;   // 刚拖完，这次 click 是误触
+        if (ev && ev.preventDefault) ev.preventDefault();
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        applyMode(mode);
+      }, true);
+      return b;
+    };
+    const bEasy = mk('easy', '省', '只用便宜的快模型');
+    const bAuto = mk('auto', '自动', '按题目难度自动分级');
+    const bHard = mk('hard', '准', '一律用强模型');
+    btns.appendChild(bEasy);
+    btns.appendChild(bAuto);
+    btns.appendChild(bHard);
+
+    // 供应商下拉：默认线路 + 中继 config.providers 里的每一家（脱敏清单来自 GET /mode）
+    const sel = el('select', 'sel');
+    sel.setAttribute('title', '用哪一家答题；「默认线路」= config.json 里的顶层地址+密钥');
+    sel.addEventListener('change', function (ev) {
+      if (Date.now() - dragEndAt < 300) return;   // 刚拖完，这次是误触
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      applyProvider(sel.value);
+    }, true);
+
+    const hint = el('div', 'hint', '连接中…');
+    pill.appendChild(head);
+    pill.appendChild(sel);
+    pill.appendChild(btns);
+    pill.appendChild(hint);
+    widgetRoot.appendChild(pill);
+    document.body.appendChild(widgetHost);
+
+    refs.pill = pill;
+    refs.dot = dot;
+    refs.hint = hint;
+    refs.fold = fold;
+    refs.gear = gear;
+    refs.sel = sel;
+    refs.btns = [bEasy, bAuto, bHard];
+
+    applyPos(readPos());
+    bindDrag(head);
+    try {
+      if (typeof window !== 'undefined' && window && window.addEventListener) {
+        window.addEventListener('resize', function () {
+          const p = readPos();
+          if (p) applyPos(p);
+        });
+      }
+    } catch (e) { /* ignore */ }
+
+    gear.addEventListener('click', function (ev) {
+      if (Date.now() - dragEndAt < 300) return;   // 刚拖完，这次 click 是误触
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      const url = relayBase() + '/settings';
+      try {
+        if (window && typeof window.open === 'function') window.open(url, '_blank');
+        else if (typeof GM_openInTab === 'function') GM_openInTab(url, { active: true });
+      } catch (e) { /* ignore */ }
+      console.log(LOG_PREFIX + ' 打开设置页：' + url);
+    }, true);
+
+    fold.addEventListener('click', function () {
+      if (Date.now() - dragEndAt < 300) return;   // 刚拖完，这次 click 是误触
+      const collapsed = refs.pill.classList.toggle('collapsed');
+      refs.fold.textContent = collapsed ? '+' : '–';
+    }, true);
+
+    renderWidget();
+    refreshMode();
+    startModePolling();
+  }
+
+  function renderWidget() {
+    if (!widgetRoot || !refs.pill) return;
+    if (refs.dot) refs.dot.className = 'dot' + (modeState.busy ? '' : (modeState.ok ? ' ok' : ' bad'));
+    for (let i = 0; i < refs.btns.length; i++) {
+      const b = refs.btns[i];
+      const m = b.getAttribute('data-mode');
+      if (m === modeState.mode) b.classList.add('on');
+      else b.classList.remove('on');
+      b.disabled = Boolean(modeState.busy);
+    }
+    renderProviders();
+    if (refs.hint) {
+      if (modeState.busy) refs.hint.textContent = '切换中…';
+      else if (modeState.ok) refs.hint.textContent = modeState.label || MODE_SHORT[modeState.mode] || '';
+      else if (modeState.old) refs.hint.textContent = '中继版本过旧：重启服务后可用';
+      else refs.hint.textContent = '中继未连接（' + relayBase() + '）';
+    }
+  }
+
+  // 供应商下拉：只在清单变化时重建 option（避免轮询把用户正在点的下拉刷没）
+  function renderProviders() {
+    const sel = refs.sel;
+    if (!sel) return;
+    const list = Array.isArray(modeState.providers) ? modeState.providers : [];
+    const sig = list.map(function (p) { return p.name + ':' + (p.model || '') + ':' + (p.hardModel || ''); }).join('|');
+    if (sel.__sig !== sig) {
+      sel.__sig = sig;
+      while (sel.firstChild) sel.removeChild(sel.firstChild);
+      const o0 = el('option', '', '默认线路');
+      o0.value = '';
+      sel.appendChild(o0);
+      for (let i = 0; i < list.length; i++) {
+        const p = list[i] || {};
+        const o = el('option', '', String(p.name || '') + (p.vision ? ' 👁' : ''));
+        o.value = String(p.name || '');
+        o.setAttribute('title', (p.model ? '省档 ' + p.model : '') + (p.hardModel ? ' / 准档 ' + p.hardModel : '') + (p.vision ? ' / 支持图片' : ''));
+        sel.appendChild(o);
+      }
+    }
+    // 选中项按「实际生效的那家」显示：没配供应商就停在默认线路
+    const active = String(modeState.providerActive || '');
+    const want = active && active !== '默认' ? active : '';
+    if (sel.value !== want) sel.value = want;
+    sel.disabled = Boolean(modeState.busy) || !modeState.ok;
+  }
+
+  // 切供应商：只改供应商，不动档位（省/自动/准保持原样）
+  function applyProvider(name) {
+    if (modeState.busy) return;
+    modeState.busy = true;
+    renderWidget();
+    const prev = { provider: modeState.provider, providerActive: modeState.providerActive, label: modeState.label };
+    relayRequest('/mode', { method: 'POST', body: { provider: String(name || '') } }, function (err, res) {
+      modeState.busy = false;
+      if (err || !res || res.status !== 200 || !res.data || !res.data.ok) {
+        modeState.provider = prev.provider;
+        modeState.providerActive = prev.providerActive;
+        modeState.label = prev.label;
+        modeState.ok = false;
+        modeState.old = Boolean(res && (res.status === 404 || res.status === 405));
+        renderWidget();
+        refreshMode();
+        console.log(LOG_PREFIX + ' 切换供应商失败：' + (err ? err.message : 'HTTP ' + (res && res.status)));
+        return;
+      }
+      modeState.ok = true;
+      modeState.old = false;
+      modeState.provider = res.data.provider || '';
+      modeState.providerActive = res.data.providerActive || '';
+      modeState.label = res.data.label || '';
+      renderWidget();
+      console.log(LOG_PREFIX + ' 供应商已切换为 ' + (modeState.providerActive || '默认线路') + '（' + modeState.label + '）');
+    });
+  }
+
+  function refreshMode() {
+    relayRequest('/mode', {}, function (err, res) {
+      if (err || !res || res.status !== 200 || !res.data || !res.data.ok) {
+        modeState.ok = false;
+        modeState.busy = false;
+        modeState.old = Boolean(res && (res.status === 404 || res.status === 405));
+        renderWidget();
+        return;
+      }
+      const d = res.data;
+      modeState.ok = true;
+      modeState.busy = false;
+      modeState.mode = d.mode || 'auto';
+      modeState.label = d.label || '';
+      modeState.provider = d.provider || '';
+      modeState.providerActive = d.providerActive || '';
+      modeState.providers = Array.isArray(d.providers) ? d.providers : [];
+      renderWidget();
+    });
+  }
+
+  function applyMode(mode) {
+    if (modeState.busy || mode === modeState.mode) {
+      if (mode === modeState.mode) refreshMode();
+      return;
+    }
+    modeState.busy = true;
+    modeState.mode = mode;
+    renderWidget();
+    const prev = modeState.label;
+    relayRequest('/mode', { method: 'POST', body: { mode: mode } }, function (err, res) {
+      modeState.busy = false;
+      if (err || !res || res.status !== 200 || !res.data || !res.data.ok) {
+        // 失败要退回真实状态，不能让按钮显示一个没生效的档位
+        modeState.label = prev;
+        modeState.ok = false;
+        modeState.old = Boolean(res && (res.status === 404 || res.status === 405));
+        renderWidget();
+        refreshMode();
+        console.log(LOG_PREFIX + ' 切换答题模型失败：' + (err ? err.message : 'HTTP ' + (res && res.status)));
+        return;
+      }
+      modeState.ok = true;
+      modeState.old = false;
+      modeState.mode = res.data.mode || mode;
+      modeState.label = res.data.label || '';
+      if (res.data.provider !== undefined) modeState.provider = res.data.provider || '';
+      if (res.data.providerActive) modeState.providerActive = res.data.providerActive;
+      renderWidget();
+      console.log(LOG_PREFIX + ' 答题模型已切换为 ' + modeState.mode + '（' + modeState.label + '）');
+    });
+  }
+
+  function startModePolling() {
+    if (widgetTimer) return;
+    widgetTimer = setInterval(function () {
+      // 后台标签页也照样轮询：切档要能随时改，代价只是 15s 一次本机请求
+      refreshMode();
+    }, MODE_POLL_MS);
+  }
+
+  function toggleWidget() {
+    widgetEnabled = !widgetEnabled;
+    try { if (typeof GM_setValue === 'function') GM_setValue(WIDGET_KEY, widgetEnabled); } catch (e) { /* ignore */ }
+    console.log(LOG_PREFIX + ' 答题模型浮标已' + (widgetEnabled ? '显示' : '隐藏'));
+    if (widgetEnabled) {
+      if (!widgetHost) buildWidget();
+      else widgetHost.style.display = '';
+      refreshMode();
+      startModePolling();
+    } else if (widgetHost) {
+      widgetHost.style.display = 'none';
+      if (widgetTimer) { clearInterval(widgetTimer); widgetTimer = null; }
+    }
+  }
+
+  function installModeWidget() {
+    try {
+      if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand(
+          '切换：答题模型浮标（当前：' + (widgetEnabled ? '显示' : '隐藏') + '）',
+          toggleWidget
+        );
+      }
+    } catch (e) { /* ignore */ }
+    if (!widgetEnabled) return;
+    // 只在外层页面显示：内层 iframe 各画一个会叠在同一位置
+    if (!isTopFrame()) return;
+    if (document && document.body) buildWidget();
+    else if (document && document.addEventListener) {
+      document.addEventListener('DOMContentLoaded', function () { if (widgetEnabled) buildWidget(); }, { once: true });
+    }
+  }
+
   /* ---------------- 启动 ---------------- */
 
   function bootstrap() {
@@ -742,5 +1287,7 @@
   installCustomElementTap();
   // 防失焦保活要在最早期生效（覆盖 visibilityState 后再加载播放器才有效）
   installKeepAlive();
+  // 答题模型浮标：等 body 就绪再挂（浮标只是 UI，不必抢 document-start）
+  installModeWidget();
   bootstrap();
 })();

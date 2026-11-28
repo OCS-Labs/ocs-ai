@@ -1,6 +1,6 @@
 {
   "name": "OCS-AI答题包",
-  "version": "2.1.4",
+  "version": "2.2.0",
   "kind": "local-openai-compatible-answerer",
   "description": "本地 AI 答题中继：网课脚本的「自定义题库」指向它，题目转给 DeepSeek 取答案。",
   "platform": "windows-x64",
@@ -103,6 +103,11 @@
     "cache.json": "运行时生成（题库缓存，不打包）",
     "blank-map.json": "运行时生成（填空空数记忆，不打包）",
     "usage.log": "运行时生成（不打包）",
+    "ocs-autostart-companion.user.js": "答题模型浮窗（篡改猴伴生脚本，可选增强；需中继 2.2.0+）",
+    "切换版本（回滚与恢复）.ps1": "回滚/恢复总控：在 backup\\2026-11-28-model-switch 的两档间互切并重启中继",
+    "回滚（撤销答题模型功能）.cmd": "",
+    "恢复答题模型功能.cmd": "",
+    "answer-mode.json": "运行时生成（浮标的档位/线路，不打包）",
     "mailer.mjs": "QQ 邮箱发信（零依赖 SMTP；人脸二维码作为内嵌图 + 附件）",
     "face.html": "人脸二维码管理页（/face.html）",
     "face.mjs": "超星人脸二维码 CDP 抓取（零依赖）"

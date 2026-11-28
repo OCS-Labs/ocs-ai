@@ -4,7 +4,41 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.1.4（当前）
+### v2.2.0（当前）
+
+**功能版**：把「用哪个模型答题」从托盘窗口搬到了学习通页面右下角——三档（省 / 自动 / 准）随时切，供应商也能就地切换；中继配套做难度分级、多供应商路由与成本闸门。另修掉托盘「模型设置」点供应商下拉必闪退的老 bug。不改安装流程、不改题库格式。
+
+- **新增：页面右下角「答题模型」浮窗（`ocs-autostart-companion.user.js` 1.1.0 → 1.4.0）**
+  - 现象：换模型要「托盘 → 模型设置 → 保存 → 等中继重启」，一次半分钟；临时想「这题值不值得用强模型」根本来不及，只能全按默认档跑。
+  - 做法：伴生脚本加一个可拖动的浮窗。三个档位按钮（省 / 自动 / 准）对应中继的 `easy` / `auto` / `hard`；右侧下拉列出已启用供应商（选项来自 `GET /mode`，点一下 `POST /mode` 即时生效）；15 秒轮询同步状态，中继没连上或版本过旧时按钮变红并给出原因（中继未连接 / 中继版本过旧）。双击标题栏复位位置、点「–」收起、齿轮跳中继 `/settings`，篡改猴菜单里也能整体隐藏。只在外层页面绘制（`window.top === window`），iframe 里不重复画；刷新页面后按 `answer-mode.json` 恢复上次选择。脚本头部新增 `GM_xmlhttpRequest` 与 `@connect 127.0.0.1 / localhost`，避免跨域与授权弹窗。
+  - 验证：`node --check` 通过；中继侧 `GET /mode` 返回三档与供应商列表、`POST /mode` 改变档位后 `/health` 的 `mode.current` 同步；浮窗在真实课程页完成拖动、收起、切档、切供应商。
+  - 是否需重启：否（篡改猴里重载脚本即生效）。但中继必须是 2.2.0+，旧中继上浮窗只显示「中继版本过旧」。
+
+- **新增：中继难度分级 + 多供应商路由（`server.mjs`）**
+  - 做法：新增 `classifyDifficulty({type,title,options,images,allowImages})` 按题型、题干长度、选项数与是否带图判 `easy` / `hard`（图片题只有该供应商勾了「能看图片」才允许升级）；`DIFF` 配置块给 `easyMaxTokens` / `hardMaxTokens` / `retryMaxTokens` 与一致性投票开关，`BUDGET` / `SECURITY` 块管成本与输入上限。供应商层新增 `providerList()` / `defaultLine()` / `fromProvider()` / `activeProvider(nameOverride)`：`undefined` 跟随 `config.activeProvider`、空串走默认线路、具体名字按名字取（名字不存在时依次回落到 activeProvider → 第一个启用的供应商 → 默认线路）。运行期状态 `RUNTIME = { mode, provider }` 落 `answer-mode.json`，重启后保留。
+  - 接口：新增 `GET /mode`（档位 + 供应商 + 各自模型）、`POST /mode`（接受 `mode` 和/或 `provider`，供应商不在配置里返回 400）、`GET /providers`（脱敏快照，`apiKey` 只输出 `keyConfigured`）；`/health` 与 `/metrics` 增加 `provider` / `providerSelected` / `providerSource` / `features.providers`，便于面板与浮窗判断版本。
+  - 验证：`node --check server.mjs` 通过；全量单测 6/6、11/11、24/24、10/10、10/10、22/22 全绿（本轮功能未新增用例文件）；本机实测 `/health` 的 `features.providers=true`、`mode.current=auto`、`answerModel=deepseek-flash`、`hardModel=deepseek-v4-pro`，`GET /mode` 返回 `auto / easy / hard`。
+  - 是否需重启：是（中继启动时才读 `manifest.json`，重启后 `/health` 才显示 2.2.0）。
+
+- **修：托盘「模型设置」点供应商下拉即闪退（`tray.ps1`）**
+  - 现象：打开模型设置、点「供应商」下拉，托盘图标直接消失，进程退出且没有报错窗口。
+  - 根因：`SelectedIndexChanged` 回调里重新执行 `$load`，`$load` 又清空并重建列表，`Items.Clear()` 再次触发该事件——无限递归到栈溢出（`StackOverflowException` 在 .NET 里无法捕获，进程静默退出）。
+  - 做法：加 `$script:suppress` 重入闸，重填列表期间不响应选中变化，`try/finally` 保证闸门一定复位；顺带在每家供应商的表单里补上「强模型（准档）」与「能看图片」两项，并加一行只读的「默认线路」提示。
+  - 验证：本机反复点下拉、切换供应商、保存后重启中继，托盘存活且配置落盘正确。
+  - 是否需重启：是（`启动（托盘）.cmd` 重开托盘）。
+
+- **新增：回滚三件套（一键退回功能之前）**
+  - `回滚（撤销答题模型功能）.cmd` / `恢复答题模型功能.cmd` 两个双击入口，转调 `切换版本（回滚与恢复）.ps1`，在 `..\backup\2026-11-28-model-switch` 下的 `*.orig`（加功能之前）与 `*.new`（本版）之间互切，切换前把当前文件另存到 `last-before-switch\`，切完自动重启中继并回读 `/health`、`/mode` 报状态；`-Here` / `-Port` / `-SkipRestart` 供自测（可在 8821 端口演练，不打扰正式实例）。
+  - 验证：切换逻辑按备份目录 `说明.md` 的演练步骤在 8821 端口做过双向切换（`*.orig` 档下 `/mode` 404 并提示「旧版服务」，`*.new` 档下返回三档）；本次推送前把 `*.new` 刷新为当前工作区版本并重算 `SHA256.txt`，`*.orig`（加功能之前的版本）保持不动。
+  - 是否需重启：否（脚本自己会重启）。
+
+- **仓库卫生与文档**
+  - `.gitignore` 增加 `/answer-mode.json`（浮标档位/线路）与 `/cache.json`（题目→答案缓存，含课程题干），两者都是运行期数据，不随仓库分发；`manifest.json` 的 `files` 补 5 条（浮窗脚本、回滚总控、两个双击入口、运行期 `answer-mode.json`）。
+  - `使用教程.md` 新增两节：「想在页面上随时切答题模型？用右下角浮标」（三档含义、红点原因、拖动/收起/菜单、约 0.002 与 0.01 元/题的成本差）与「万一想退回去（回滚，三重保险）」（关脚本 / 双击回滚 / 双击恢复，并给出 `git checkout` 兜底）；文中脚本版本号同步为 1.4.0。
+  - `docs/文件索引.md` 受控文件 130 → 133、哈希表 129 → 132 行；`校验与说明.md` 补 3 行并重算本轮改动条目。
+  - 是否需重启：否。
+
+### v2.1.4（历史）
 
 **工具版**：把审查时临时写的哈希校验脚本固化成仓库工具，让「哈希表与磁盘是否一致」随时可自证。发布链路、用户脚本、中继行为零改动。
 

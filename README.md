@@ -33,6 +33,7 @@
 | `config.json` | 配置：`apiKey` / `port` / `answerModel` / 计价 |
 | `node/node.exe` | 官方 Node.js v24 运行时（OpenJS Foundation 数字签名） |
 | `OCS-5.6.3-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.3，MIT，作者 enncy） |
+| `ocs-autostart-companion.user.js` | 答题模型浮窗（篡改猴伴生脚本，可选增强）：右下角切省/自动/准三档与供应商，需中继 2.2.0+ |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
 | `watchdog.vbs` | 每 10 分钟健康检查，挂了自动拉起 |
 | `report-watch.mjs` | 观看进度上报看门狗：CDP 旁听 `/mooc-ans/multimedia/log/`，连续 2 次异常即告警（只读，不碰播放） |
@@ -43,6 +44,7 @@
 | `install.ps1` / `安装.cmd` | 交互安装 |
 | `install-silent.ps1` / `静默安装.cmd` | 静默安装（供自动化调用） |
 | `使用教程.pdf` / `.md` | 教程 |
+| `切换版本（回滚与恢复）.ps1` + `回滚（撤销答题模型功能）.cmd` / `恢复答题模型功能.cmd` | 一键回滚/恢复「答题模型」功能，备份在 `..\backup\2026-11-28-model-switch` |
 | `manifest.json` | 机器可读元数据 |
 | `校验与说明.md` | SHA256 校验值、为什么杀软会误报 |
 | `tests/*.test.mjs` | 单元测试（零框架，`node tests/xxx.test.mjs`）：`face-repush`（重推判定，10 例）、`face-retry`（重试与退避，10 例）、`completion-hybrid`（混合完成判定，11 例）、`video-heal`（视频死链自愈，22 例）、`auto-inspect`（自动监察，6 例） |
@@ -73,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.1.4 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.2.0 的改动就在该文件开头。
 
 ## 许可
 

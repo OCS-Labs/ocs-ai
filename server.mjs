@@ -67,7 +67,8 @@ const readConfig = () => {
     return {}
   }
 }
-const KNOWN_MODELS = ['deepseek-flash']
+// deepseek-v4-pro：难题升级用的强模型（支持 reasoning_effort，无视觉）
+const KNOWN_MODELS = ['deepseek-flash', 'deepseek-v4-pro']
 const KNOWN_EFFORTS = ['low', 'high', 'max']
 const EFFORT_MIN_TOKENS = { low: 512, high: 1024, max: 4096 }
 
@@ -138,14 +139,19 @@ function normKey(title) {
     .replace(/[（）()【】\[\]？?！!，,。.；;：:"'“”‘’·、\-_/\\|]/g, '')
     .slice(0, 200)
 }
+// 缓存开关：显式 useCache=true 一直有效；difficulty.enabled 打开时按 difficulty.cache 走
+// （分级方案里「重复题 44%」是省成本的主要来源，但要用户先验过才生效，所以默认仍是关）。
+function cacheEnabled() {
+  if (cfg.useCache === true) return true
+  return tieringOn() && DIFF.cache !== false
+}
 function cacheGet(title) {
-  // 默认不记住：只有显式 useCache=true 才用本地题库
-  if (cfg.useCache !== true) return ''
+  if (!cacheEnabled()) return ''
   const v = CACHE[normKey(title)]
   return typeof v === 'string' ? v : ''
 }
 function cachePut(title, answer) {
-  if (cfg.useCache !== true || !answer) return
+  if (!cacheEnabled() || !answer) return
   const k = normKey(title)
   if (!k) return
   if (CACHE[k] === answer) return
@@ -247,9 +253,10 @@ function blankSave(title, n) {
 }
 
 
-// 旧配置兜底：hardModel 只要是“非 flash 的旧模型”，直接忽略（慢模型会超时 → 空答案）
-if (cfg.hardModel && String(cfg.hardModel) !== 'deepseek-flash') {
-  log(`ignoring hardModel "${cfg.hardModel}" (only deepseek-flash is allowed)`)
+// 旧配置兜底：只有「未知模型」才忽略。deepseek-v4-pro 已在白名单里，
+// 允许它作为难题升级模型（difficulty.enabled=true 时才会被真正用到）。
+if (cfg.hardModel && !KNOWN_MODELS.includes(String(cfg.hardModel))) {
+  log(`ignoring hardModel "${cfg.hardModel}" (known: ${KNOWN_MODELS.join(' / ')})`)
   cfg.hardModel = ''
 }
 
@@ -258,6 +265,240 @@ if (cfg.guessWhenEmpty === undefined) cfg.guessWhenEmpty = true
 if (cfg.fillBlanks === undefined) cfg.fillBlanks = 0
 
 const CONFIG_WARNINGS = validateConfig(cfg)
+
+// ─────────────────────────── 分级答题（方向2） ───────────────────────────
+// 默认关闭：difficulty.enabled=false 时，模型选择/额度/缓存行为与旧版一致。
+const DIFF = {
+  enabled: false,
+  rules: {},
+  shadowRate: 0,
+  cache: true,
+  easyMaxTokens: 1024,
+  hardMaxTokens: 4096,
+  retryMaxTokens: 8192,
+  consensus: { enabled: false, types: ['judgement', '判断'] },
+  ...(cfg.difficulty && typeof cfg.difficulty === 'object' ? cfg.difficulty : {}),
+}
+DIFF.rules = {
+  hardTypes: ['completion', 'multiple', '填空', '多选'],
+  longTitle: 90,
+  minOptionsHard: 5,
+  hardKeywords: '计算|下列哪些|不包括|错误|不正确|排序|以上都',
+  ...(DIFF.rules && typeof DIFF.rules === 'object' ? DIFF.rules : {}),
+}
+const BUDGET = { dailyYuan: 0, ...(cfg.budget && typeof cfg.budget === 'object' ? cfg.budget : {}) }
+const SECURITY = {
+  sharedToken: '',
+  allowImages: true,
+  originAllowlist: [],
+  ...(cfg.security && typeof cfg.security === 'object' ? cfg.security : {}),
+}
+
+// ───────────────── 浮窗「答题模型」三档（auto / easy / hard） ─────────────────
+// 存在 answer-mode.json：OCS 浮窗点一下就写这里，重启中继后仍然保持。
+// auto = 按难度自动分级（要用 config.difficulty.enabled 才真的分级，否则等同 easy）；
+// easy = 一律用 answerModel（便宜）；hard = 一律用 hardModel（准）。
+const MODE_FILE = path.join(here, 'answer-mode.json')
+const MODES = ['auto', 'easy', 'hard']
+// provider = 浮窗里选的供应商名（'' = 跟随 config.activeProvider / 默认线路）
+const RUNTIME = { mode: 'auto', provider: null }
+function loadRuntimeMode() {
+  try {
+    const j = JSON.parse(String(fs.readFileSync(MODE_FILE, 'utf8')).replace(/^\uFEFF/, ''))
+    const m = String((j && j.mode) || '')
+    if (MODES.includes(m)) RUNTIME.mode = m
+    // 没写这个键 = 没选过（跟随 config.activeProvider），和「显式选默认线路（''）」是两回事
+    RUNTIME.provider = typeof (j && j.provider) === 'string' ? String(j.provider) : null
+    const p = RUNTIME.provider || ''
+    if (p && !providerList().some((x) => x.name === p)) {
+      log('answer-mode.json 里选的供应商「' + p + '」已不在 config.providers 里，这次按默认线路答题')
+    }
+  } catch {}
+}
+function saveRuntimeMode(mode, provider) {
+  if (!MODES.includes(mode)) return false
+  RUNTIME.mode = mode
+  if (provider !== undefined) RUNTIME.provider = provider === null ? null : String(provider)
+  try {
+    const payload = { mode: RUNTIME.mode, updatedAt: new Date().toISOString() }
+    if (RUNTIME.provider !== null) payload.provider = RUNTIME.provider
+    fs.writeFileSync(MODE_FILE, JSON.stringify(payload, null, 2), 'utf8')
+    return true
+  } catch (e) {
+    log('save answer-mode.json failed: ' + (e && e.message))
+    return false
+  }
+}
+loadRuntimeMode()
+// 分级（换模型 + 分额度）是否生效：难度开关打开，或者浮窗选了 easy/hard 手动指定
+function tieringOn() { return Boolean(DIFF.enabled) || RUNTIME.mode !== 'auto' }
+function modeLabel(mode, provider) {
+  const p = activeProvider(provider === undefined ? RUNTIME.provider : provider)
+  const easy = p.easy
+  const hard = String(p.hard || '')
+  const tag = p.source === 'provider' ? '（' + p.name + '）' : ''
+  if (mode === 'easy') return '省 · 只用 ' + easy + tag
+  if (mode === 'hard') return '准 · 只用 ' + (hard ? hard + tag : easy + '（这家没配强模型，等同省）')
+  return (DIFF.enabled ? '自动 · 按难度' : '自动 · 按难度（分级未开，等同省）') + tag
+}
+
+if (cfg.hardModel && !(cfg.priceByModel && cfg.priceByModel[cfg.hardModel])) {
+  CONFIG_WARNINGS.push('hardModel "' + cfg.hardModel + '" 没配 priceByModel：成本估算会按 price（低价档）算，会低估花费')
+}
+
+const METRICS = {
+  startedAt: new Date().toISOString(),
+  day: new Date().toISOString().slice(0, 10),
+  costYuan: 0,
+  byTier: {}, byModel: {}, byType: {}, escalateReasons: {}, emptyByModel: {},
+  dedupSaved: 0, budgetSkips: 0, cacheHits: 0,
+}
+function bump(map, key) { map[key] = (map[key] || 0) + 1 }
+function todayKey() { return new Date().toISOString().slice(0, 10) }
+
+// OCS 传给题库的 options 是「纯文本换行拼接」，没有 A./B. 前缀；
+// 所以旧判定 hasOptions 恒 false。这里两种都认：有前缀按前缀，没有就按行序推断。
+function optionLetters(options) {
+  const set = new Set()
+  for (const line of String(options || '').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-H])[.、．)）]\s*\S/)
+    if (m) set.add(m[1])
+  }
+  if (set.size) return set
+  const lines = String(options || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
+  for (let i = 0; i < Math.min(lines.length, 8); i++) set.add(String.fromCharCode(65 + i))
+  return set
+}
+function optionLineCount(options) {
+  return String(options || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).length
+}
+// 难度判定：规则可解释，reasons 会写进日志与 /metrics，便于事后校准与下线
+function classifyDifficulty({ type, title, options, images, allowImages }) {
+  // 图片题：默认不许升级（大多数强模型没有图片输入）。只有当前这家供应商显式声明 vision=true
+  // 才让它继续走下面的难度判定，否则升级＝把图丢掉。
+  if (images && String(images).trim() && !allowImages) {
+    return { hard: false, reasons: ['image:blocked'] }
+  }
+  const reasons = []
+  const t = String(type || '')
+  const r = DIFF.rules
+  if (Array.isArray(r.hardTypes) && r.hardTypes.includes(t)) reasons.push('type:' + t)
+  const n = optionLineCount(options)
+  if (n > 0 && n >= (Number(r.minOptionsHard) || 5)) reasons.push('options:' + n)
+  const len = String(title || '').length
+  if (len > (Number(r.longTitle) || 90)) reasons.push('long-title:' + len)
+  if (r.hardKeywords && new RegExp(String(r.hardKeywords), 'i').test(String(title || ''))) reasons.push('keyword')
+  return { hard: reasons.length > 0, reasons }
+}
+function budgetBlocked() {
+  const day = todayKey()
+  if (METRICS.day !== day) { METRICS.costYuan = 0; METRICS.day = day }
+  const cap = Number(BUDGET.dailyYuan) || 0
+  return cap > 0 && METRICS.costYuan >= cap
+}
+// 同题并发去重：payload 完全一致的上游请求只发一次（OCS 重试/多账号会同时打同一题）
+const INFLIGHT = new Map()
+
+// 本机滥用防护：token 与 Origin 白名单，默认都关（不填就不启用）
+function denyBySecurity(req, res) {
+  const token = String(SECURITY.sharedToken || '')
+  if (token) {
+    const got = String(req.headers['x-relay-token'] || '')
+    if (got !== token) {
+      json(res, 401, { ok: false, error: 'unauthorized: x-relay-token missing or invalid' }, req)
+      return true
+    }
+  }
+  const allow = Array.isArray(SECURITY.originAllowlist) ? SECURITY.originAllowlist.filter(Boolean) : []
+  const origin = String(req.headers.origin || '')
+  if (allow.length && origin && !allow.some((a) => origin === a || origin.endsWith(a))) {
+    json(res, 403, { ok: false, error: 'origin not allowed: ' + origin }, req)
+    return true
+  }
+  return false
+}
+
+// 供应商快照（脱敏）：apiKey 只回「有没有配」，绝不回内容
+function providerSnapshot() {
+  const list = providerList()
+  const eff = activeProvider(RUNTIME.provider)
+  return {
+    selected: RUNTIME.provider || '',
+    active: eff.name,
+    source: eff.source,
+    configured: list.length > 0,
+    providers: list.map((p) => ({
+      name: p.name,
+      model: p.model,
+      hardModel: p.hardModel,
+      vision: p.vision === true,
+      enabled: p.enabled,
+      keyConfigured: Boolean(p.apiKey || cfg.apiKey),
+    })),
+  }
+}
+
+// GET /mode 的返回体：浮窗按它渲染三个按钮 + 供应商下拉
+function modeSnapshot() {
+  const prov = activeProvider(RUNTIME.provider)
+  const easy = prov.easy
+  const hard = String(prov.hard || '')
+  const ps = providerSnapshot()
+  return {
+    ok: true,
+    mode: RUNTIME.mode,
+    label: modeLabel(RUNTIME.mode),
+    modes: MODES.map((m) => ({
+      mode: m,
+      label: modeLabel(m),
+      short: m === 'easy' ? '省' : m === 'hard' ? '准' : '自动',
+      model: m === 'easy' ? easy : m === 'hard' ? (hard || easy) : '',
+      available: m !== 'hard' || Boolean(hard),
+    })),
+    difficultyEnabled: Boolean(DIFF.enabled),
+    tieringOn: tieringOn(),
+    answerModel: easy,
+    hardModel: hard,
+    models: KNOWN_MODELS,
+    provider: RUNTIME.provider || '',
+    providerActive: prov.name,
+    providerSource: prov.source,
+    providers: ps.providers,
+  }
+}
+
+function metricsSnapshot() {
+  return {
+    ok: true,
+    startedAt: METRICS.startedAt,
+    day: METRICS.day,
+    costYuan: Number(METRICS.costYuan.toFixed(5)),
+    counts: {
+      byTier: METRICS.byTier,
+      byModel: METRICS.byModel,
+      byType: METRICS.byType,
+      escalateReasons: METRICS.escalateReasons,
+      emptyByModel: METRICS.emptyByModel,
+    },
+    dedupSaved: METRICS.dedupSaved,
+    budgetSkips: METRICS.budgetSkips,
+    cache: { hits: cacheHits, size: Object.keys(CACHE).length },
+    difficulty: {
+      enabled: Boolean(DIFF.enabled),
+      mode: RUNTIME.mode,
+      tieringOn: tieringOn(),
+      answerModel: activeProvider(RUNTIME.provider).easy,
+      hardModel: String(activeProvider(RUNTIME.provider).hard || ''),
+      provider: RUNTIME.provider || '',
+      providerActive: activeProvider(RUNTIME.provider).name,
+      easyMaxTokens: Number(DIFF.easyMaxTokens) || 1024,
+      hardMaxTokens: Number(DIFF.hardMaxTokens) || 4096,
+      rules: DIFF.rules,
+      consensus: DIFF.consensus,
+    },
+    budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), blocked: budgetBlocked() },
+  }
+}
 
 // vision 能力判定：改成"按上游实际支持哪些模型来判断"，不再按名字瞎猜。
 // 老逻辑只要看到 DeepSeek 官方接口就整体禁用视觉，连 deepseek-flash 这种
@@ -414,36 +655,105 @@ function chatUrlOf(base) {
   return b + '/v1/chat/completions'
 }
 
-function activeProvider() {
+// 供应商清单（内部形态）：config.providers 里每一条 = 一家 OpenAI 兼容服务。
+// model = 这家「便宜/常用」的模型（省档），hardModel = 这家的强模型（准档），两档必须同属一家，
+// 否则模型名发到别家 baseUrl 上就是 400。
+function providerList() {
   const list = Array.isArray(cfg.providers) ? cfg.providers.filter((p) => p && typeof p === 'object') : []
-  const want = String(cfg.activeProvider || '')
-  const p =
-    list.find((x) => String(x.name || '') === want) ||
-    list.find((x) => x.enabled === true) ||
-    null
-  if (p) {
-    return {
-      name: String(p.name || 'custom'),
-      baseUrl: String(p.baseUrl || cfg.upstream || 'https://api.deepseek.com'),
-      apiKey: String(p.apiKey || cfg.apiKey || ''),
-      model: String(p.model || cfg.answerModel || 'deepseek-flash'),
-    }
-  }
+  return list
+    .map((p) => ({
+      name: String(p.name || '').trim(),
+      baseUrl: String(p.baseUrl || '').trim(),
+      apiKey: String(p.apiKey || '').trim(),
+      model: String(p.model || '').trim(),
+      hardModel: String(p.hardModel || '').trim(),
+      // 只有显式写 true 才算「这家能看图片」：默认 false，宁可不让它升级，也不把图静默丢掉
+      vision: p.vision === true,
+      enabled: p.enabled === true,
+    }))
+    .filter((p) => p.name)
+}
+
+// 默认线路：顶层 apiKey + upstream，忽略 providers（老配置、或者浮窗显式选「默认线路」时走这里）
+function defaultLine() {
+  const easy = String(cfg.answerModel || cfg.defaultModel || 'deepseek-flash')
   return {
     name: '默认',
     baseUrl: String(cfg.upstream || 'https://api.deepseek.com'),
     apiKey: String(cfg.apiKey || ''),
-    model: String(cfg.answerModel || cfg.defaultModel || 'deepseek-flash'),
+    model: easy,
+    easy,
+    hard: String(cfg.hardModel || ''),
+    vision: false,
+    selected: false,
+    source: 'default',
   }
 }
 
-function estimate(usage) {
+function fromProvider(p, selected) {
+  const easy = p.model || String(cfg.answerModel || cfg.defaultModel || 'deepseek-flash')
+  return {
+    name: p.name,
+    baseUrl: p.baseUrl || String(cfg.upstream || 'https://api.deepseek.com'),
+    apiKey: p.apiKey || String(cfg.apiKey || ''),
+    model: easy,      // 兼容旧调用点
+    easy,
+    hard: p.hardModel || '',
+    vision: p.vision === true,
+    selected: Boolean(selected),
+    source: 'provider',
+  }
+}
+
+// 取当前生效的供应商。三种语义，别混：
+//   undefined / null → 没选过 → 跟随 config.activeProvider（/settings 里「用它答题」那一家）
+//   ''              → 用户显式选了「默认线路」（顶层 apiKey + upstream）
+//   'X'             → 用户显式选了供应商 X；X 已不在 providers 里就退回 config 那条链
+// 回退链：指定的那家 → config.activeProvider → 第一条 enabled → 默认线路
+function activeProvider(nameOverride) {
+  const list = providerList()
+  const followConfig = nameOverride === undefined || nameOverride === null
+  if (followConfig) {
+    const wantCfg = String(cfg.activeProvider || '')
+    const p = (wantCfg && list.find((x) => x.name === wantCfg)) || list.find((x) => x.enabled) || null
+    return p ? fromProvider(p, Boolean(wantCfg && p.name === wantCfg)) : defaultLine()
+  }
+  const want = String(nameOverride)
+  if (!want) return defaultLine()
+  const wantCfg = String(cfg.activeProvider || '')
+  const p =
+    list.find((x) => x.name === want) ||
+    (wantCfg && list.find((x) => x.name === wantCfg)) ||
+    list.find((x) => x.enabled) ||
+    null
+  return p ? fromProvider(p, true) : defaultLine()
+}
+
+// 分模型单价：cfg.priceByModel[model] 优先，没配就回退 cfg.price（旧行为）。
+// 不配 pro 单价时会低估预算消耗，所以启动时会 warn 一次（见 CONFIG_WARNINGS）。
+function priceFor(model, providerName) {
+  const m = String(model || '')
+  const pn = String(providerName || '')
+  const table = cfg.priceByModel && typeof cfg.priceByModel === 'object' ? cfg.priceByModel : {}
+  // 两家可能都有叫 pro 的模型，单价不一样 → 先认 "供应商/模型"，再退回只按模型名（旧写法）
+  const p = (pn && m && table[pn + '/' + m]) || (m && table[m])
+  if (p && typeof p === 'object') {
+    return {
+      inputHit: Number(p.inputHit ?? cfg.price.inputHit) || 0,
+      inputMiss: Number(p.inputMiss ?? cfg.price.inputMiss) || 0,
+      output: Number(p.output ?? cfg.price.output) || 0,
+    }
+  }
+  return cfg.price
+}
+function estimate(usage, model, providerName) {
   if (!usage) return 0
   const hit = usage.prompt_cache_hit_tokens ?? 0
   const miss = usage.prompt_cache_miss_tokens ?? Math.max(0, (usage.prompt_tokens ?? 0) - hit)
   const out = usage.completion_tokens ?? 0
+  const price = priceFor(model, providerName)
   const yuan =
-    (hit * cfg.price.inputHit + miss * cfg.price.inputMiss + out * cfg.price.output) / 1_000_000
+    (hit * price.inputHit + miss * price.inputMiss + out * price.output) / 1_000_000
   return yuan
 }
 
@@ -1961,18 +2271,80 @@ async function handle(req, res) {
     return json(res, 200, {
       ok: true,
       version: VERSION,
-      keyConfigured: Boolean(activeProvider().apiKey),
-      upstream: activeProvider().baseUrl,
-      model: activeProvider().model,
-      provider: activeProvider().name,
+      keyConfigured: Boolean(activeProvider(RUNTIME.provider).apiKey),
+      upstream: activeProvider(RUNTIME.provider).baseUrl,
+      model: activeProvider(RUNTIME.provider).easy,
+      provider: activeProvider(RUNTIME.provider).name,
+      providerSelected: RUNTIME.provider || '',
+      providerSource: activeProvider(RUNTIME.provider).source,
       visionModel: vc.model,
       visionEnabled: vc.enabled,
       visionDisabledReason: vc.reason || undefined,
       visionNote: vc.note || undefined,
-      features: { cors: true, getAnswer: true, errorField: true, vision: vc.enabled, reportWatch: true },
+      features: { cors: true, getAnswer: true, errorField: true, vision: vc.enabled, reportWatch: true, difficulty: Boolean(DIFF.enabled), metrics: true, mode: true, providers: true },
       warnings: CONFIG_WARNINGS,
-      cache: { enabled: cfg.useCache === true, size: Object.keys(CACHE).length, hits: cacheHits, only: Boolean(cfg.cacheOnly) },
+      cache: { enabled: cacheEnabled(), size: Object.keys(CACHE).length, hits: cacheHits, only: Boolean(cfg.cacheOnly) },
+      mode: { current: RUNTIME.mode, label: modeLabel(RUNTIME.mode), tieringOn: tieringOn() },
+      difficulty: {
+        enabled: Boolean(DIFF.enabled),
+        answerModel: activeProvider(RUNTIME.provider).easy,
+        hardModel: String(activeProvider(RUNTIME.provider).hard || ''),
+        easyMaxTokens: Number(DIFF.easyMaxTokens) || 1024,
+        hardMaxTokens: Number(DIFF.hardMaxTokens) || 4096,
+      },
+      budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), blocked: budgetBlocked() },
     }, req)
+  }
+
+  // 供应商清单（脱敏）：浮窗用 GET /mode 里带的 providers 就够，这个口给排查/脚本用
+  if (url.pathname === '/providers') {
+    return json(res, 200, { ok: true, ...providerSnapshot() }, req)
+  }
+
+  // 浮窗「答题模型」三档：GET 读当前档，POST 切换（写 answer-mode.json，重启保持）
+  if (url.pathname === '/mode') {
+    if (method === 'POST') {
+      if (denyBySecurity(req, res)) return
+      let b = {}
+      try {
+        b = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      } catch {
+        return json(res, 400, { ok: false, error: 'invalid json' }, req)
+      }
+      const hasMode = Boolean(b) && b.mode !== undefined && b.mode !== null
+      const hasProv = Boolean(b) && b.provider !== undefined && b.provider !== null
+      if (!hasMode && !hasProv) {
+        return json(res, 400, { ok: false, error: '要么传 mode（auto/easy/hard），要么传 provider（供应商名，空串=默认线路）' }, req)
+      }
+      const want = hasMode ? String(b.mode) : RUNTIME.mode
+      if (!MODES.includes(want)) {
+        return json(res, 400, { ok: false, error: 'mode 只接受 auto / easy / hard' }, req)
+      }
+      const wantProv = hasProv ? String(b.provider || '') : RUNTIME.provider
+      if (wantProv && !providerList().some((x) => x.name === wantProv)) {
+        return json(res, 400, { ok: false, error: 'provider「' + wantProv + '」不在 config.providers 里，先到 /settings 添加' }, req)
+      }
+      const saved = saveRuntimeMode(want, wantProv)
+      log(
+        'mode 切换为 ' + want + ' / 供应商 ' + (wantProv || '默认线路') +
+          '（' + modeLabel(want) + '）' + (saved ? '' : ' ⚠ 落盘失败，重启后会回到旧值')
+      )
+      return json(res, 200, {
+        ok: true,
+        mode: RUNTIME.mode,
+        provider: RUNTIME.provider || '',
+        providerActive: activeProvider(RUNTIME.provider).name,
+        label: modeLabel(RUNTIME.mode),
+        persisted: saved,
+        tieringOn: tieringOn(),
+      }, req)
+    }
+    return json(res, 200, modeSnapshot(), req)
+  }
+
+  // 运行指标：给「打开开关前后对比」用的只读快照，只在本机监听端口上暴露
+  if (url.pathname === '/metrics') {
+    return json(res, 200, metricsSnapshot(), req)
   }
 
   // 观看进度上报探针：report-watch.mjs 的最近状态
@@ -2150,6 +2522,8 @@ load(); setInterval(load, 5000);
               baseUrl: String(p.baseUrl || '').trim(),
               apiKey: String(p.apiKey || '').trim(),
               model: String(p.model || '').trim(),
+              hardModel: String(p.hardModel || '').trim(),
+              vision: p.vision === true,
               enabled: p.enabled === true,
             }))
             .filter((p) => p.name && p.baseUrl && p.model)
@@ -2175,8 +2549,17 @@ load(); setInterval(load, 5000);
       providers: Array.isArray(cfg.providers) ? cfg.providers : [],
       activeProvider: cfg.activeProvider || '',
     }
+    // 默认线路（config.json 顶层 apiKey/upstream）—— 只读展示用，2026-11-28
+    const escHtml = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    const DEFAULT_LINE = {
+      base: String(cfg.upstream || 'https://api.deepseek.com').trim(),
+      easy: String(cfg.model || cfg.answerModel || cfg.defaultModel || 'deepseek-flash').trim(),
+      hard: String(cfg.hardModel || '').trim(),
+      keyLen: String(cfg.apiKey || '').length,
+      keyTail: String(cfg.apiKey || '').slice(-4),
+    }
     const defaults = {
-      deepseek: { name: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' },
+      deepseek: { name: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', hardModel: 'deepseek-v4-pro', vision: false },
       qwen: { name: '千问 Qwen', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode', model: 'qwen-plus' },
       silicon: { name: '硅基流动', baseUrl: 'https://api.siliconflow.cn', model: 'Qwen/Qwen2.5-72B-Instruct' },
     }
@@ -2197,6 +2580,14 @@ code{background:#f3f4f6;padding:1px 5px;border-radius:4px}
 </style></head><body>
 <header><b>模型设置</b> <span style="opacity:.75;font-size:13px">可以接千问 / 硅基流动 / 自建中转（OpenAI 兼容）</span></header>
 <main>
+<div class="card">
+  <div><b>默认线路</b> <span class="hint">（只读：来自 config.json 顶层的 apiKey / upstream，不在下面的渠道列表里；想改它只能改 config.json）</span></div>
+  <div style="margin-top:8px;font-size:13px;line-height:1.9">
+    <div>baseUrl：<code>${escHtml(DEFAULT_LINE.base)}</code></div>
+    <div>模型（省）：<code>${escHtml(DEFAULT_LINE.easy)}</code>${DEFAULT_LINE.hard ? ' ／ 强（准）：<code>' + escHtml(DEFAULT_LINE.hard) + '</code>' : ''}</div>
+    <div>密钥：${DEFAULT_LINE.keyLen ? '已配置（' + DEFAULT_LINE.keyLen + ' 位，尾号 ' + escHtml(DEFAULT_LINE.keyTail) + '）' : '未配置'}</div>
+  </div>
+</div>
 <div class="card">
   <div class="hint" style="margin-bottom:8px">每个模型填 <code>baseUrl</code>（不要带 /v1）、<code>密钥</code>、<code>模型名</code>；勾「用它答题」的那个生效。</div>
   <div id="list"></div>
@@ -2232,7 +2623,9 @@ function render(){
     var p = providers[i];
     html += '<div class="p">'
       + '<div><label>名称</label><input value="'+esc(p.name)+'" oninput="providers['+i+'].name=this.value"></div>'
-      + '<div><label>模型名</label><input value="'+esc(p.model)+'" oninput="providers['+i+'].model=this.value"></div>'
+      + '<div><label>模型名（省档）</label><input value="'+esc(p.model)+'" oninput="providers['+i+'].model=this.value"></div>'
+      + '<div><label>强模型（准档，可空）</label><input value="'+esc(p.hardModel||'')+'" oninput="providers['+i+'].hardModel=this.value" placeholder="留空 = 这家只用省档"></div>'
+      + '<div><label>能看图片</label><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" '+(p.vision?'checked':'')+' onchange="providers['+i+'].vision=this.checked"> 这家支持图片输入（文字题不受影响）</label></div>'
       + '<div><label>baseUrl</label><input value="'+esc(p.baseUrl)+'" oninput="providers['+i+'].baseUrl=this.value"></div>'
       + '<div><label>密钥</label><input value="'+esc(p.apiKey)+'" oninput="providers['+i+'].apiKey=this.value" placeholder="sk-..."></div>'
       + '<div style="grid-column:1/3;display:flex;gap:14px;align-items:center">'
@@ -2690,6 +3083,10 @@ render();
   }
 
   if (url.pathname === '/vision' && method === 'POST') {
+    if (denyBySecurity(req, res)) return
+    if (SECURITY.allowImages === false) {
+      return json(res, 200, { ok: false, error: 'images disabled by security.allowImages' }, req)
+    }
     let raw = ''
     req.on('data', (c) => { raw += c })
     req.on('end', async () => {
@@ -3132,10 +3529,19 @@ load(); setInterval(load, 5000);
       }
     }
     if (!title) return json(res, 200, { question: '', answer: '', error: 'empty title' }, req)
-    if (!cfg.apiKey) return json(res, 500, { question: title, answer: '', error: 'relay 没配 apiKey' }, req)
+    // 配了 providers 但没顶层 apiKey 时，只要「当前生效的那家」有 key 就算配好了（旧代码在这里会误判成没配）
+    const answerProv = activeProvider(RUNTIME.provider)
+    if (!answerProv.apiKey) {
+      return json(res, 500, { question: title, answer: '', error: 'relay 没配 apiKey（供应商「' + answerProv.name + '」也没填密钥）' }, req)
+    }
+
+    if (denyBySecurity(req, res)) return
 
     // 只有这几种题型才要字母；填空题 / 未知题型（无选项）要原文
-    const hasOptions = /^\s*[A-Z][.、．)）]\s*\S/m.test(options)
+    // 选项字母集合：OCS 传给题库的 options 是「纯文本换行拼接」，没有 A. 前缀，
+    // 旧正则（只认 A. 前缀）会恒判 false → 恒走难题分支。这里两种写法都认。
+    const optionsSet = optionLetters(options)
+    const hasOptions = optionsSet.size >= 2
     const letterTypes = ['single', 'multiple', 'judgement', '单选', '多选', '判断']
     const isJudgement = type === 'judgement' || type === '判断'
     const isSort = type === 'sort' || type === '排序'
@@ -3164,29 +3570,69 @@ load(); setInterval(load, 5000);
       (webCtx ? `\n参考搜索结果（网上的说法，可能不准确，仅作判断参考）：\n${webCtx}\n` : '') +
       '\n请按规则只输出答案。'
 
-    // 精度模式：难题（填空/多选/无选项）走更强的模型
+    // ── 分级：difficulty.enabled=false 时与旧版完全一致（全 answerModel + cfg.maxTokens）──
+    const tier = classifyDifficulty({ type, title, options, images: q.images, allowImages: answerProv.vision === true })
     const precision = cfg.precision !== false
-    const hardModel = String(cfg.hardModel || '')
-    const mainModel = cfg.answerModel || cfg.defaultModel || 'deepseek-flash'
-    const hardTypes = Array.isArray(cfg.hardTypes) ? cfg.hardTypes : ['completion', 'multiple', '填空', '多选']
-    const isHard = hardTypes.includes(type) || !hasOptions
-    let model = mainModel
-    if (precision && hardModel && isHard) model = hardModel
+    // 模型目录跟着「当前生效的供应商」走：选了别家就用别家的 easy/hard。
+    // 绝不能在选了别家时回退到全局 cfg.hardModel —— 那个模型名发到别家 baseUrl 上直接 400。
+    const hardModel = String(answerProv.hard || '')
+    const mainModel = answerProv.easy
+    let tierHard = false
+    const tierReasons = tier.reasons.slice()
+    const mode = RUNTIME.mode
+    // 图片题不能进 pro（DeepSeek 只有 flash 支持图片输入）：手动选「准」时也要把它压回去，
+    // 否则等于把图丢掉、又慢又贵还更不准。
+    const imagesPresent = Boolean(q.images && String(q.images).trim())
+    // 图片题能不能升级到强模型：只有这家显式写了 vision=true 才允许。
+    // 否则升级＝把图丢掉、又慢又贵还更不准（DeepSeek 的 pro 就没有图片输入）。
+    const visionOk = !imagesPresent || answerProv.vision === true
+    if (tieringOn()) {
+      // 浮窗手动档优先于自动判定：easy 强行压在快模型上，hard 强行推到强模型上
+      if (mode === 'easy') {
+        tierHard = false
+        if (tier.hard) tierReasons.push('mode:easy')
+      } else if (mode === 'hard' && hardModel && visionOk) {
+        tierHard = precision
+        if (!tier.hard) tierReasons.push('mode:hard')
+      } else if (mode === 'hard' && !visionOk) {
+        tierHard = false
+        tierReasons.push('image:keep-flash')
+      } else {
+        tierHard = Boolean(tier.hard) && precision && Boolean(hardModel) && visionOk
+        if (tier.hard && !hardModel) tierReasons.push('no-hard-model')
+      }
+      if (tierHard && budgetBlocked()) {
+        tierHard = false
+        tierReasons.push('budget')
+        METRICS.budgetSkips++
+      }
+    }
+    let model = tierHard ? hardModel : mainModel
+    const baseMaxTokens = Number(cfg.maxTokens) || 2048
+    const tokensFor = (hard) => {
+      if (!tieringOn()) return baseMaxTokens
+      return hard ? (Number(DIFF.hardMaxTokens) || 4096) : (Number(DIFF.easyMaxTokens) || 1024)
+    }
+    let maxTok = tokensFor(tierHard)
     // 硬题型用 max 力度会跑到 50 秒以上（思考 token 吃光额度直接返回空），默认压到 high
     const effortOverride = {}
-    if (isHard && !cfg.allowSlow) effortOverride[hardModel || model] = 'high'
+    if (tierHard && !cfg.allowSlow) effortOverride[hardModel] = 'high'
 
     const started = Date.now()
-    const askOnce = async (sysMsg, userMsg, temperature, useModel) => {
-      const prov = activeProvider()
+    // useModel 必须优先：旧代码写成 prov.model || useModel，而 activeProvider() 的 model
+    // 永远非空（answerModel 兜底），所以「难题换模型」从来没生效过。
+    const askOnce = async (sysMsg, userMsg, temperature, useModel, maxTokens) => {
+      const prov = activeProvider(RUNTIME.provider)
       const isDeepSeek = /deepseek/i.test(prov.baseUrl)
+      const wantModel = String(useModel || prov.model || '')
+      const wantMax = Number(maxTokens) || maxTok
       const payload = {
-        model: prov.model || useModel,
+        model: wantModel,
         messages: [
           { role: 'system', content: sysMsg },
           { role: 'user', content: userMsg },
         ],
-        max_tokens: 2048,
+        max_tokens: wantMax,
       }
       // 思考模型的力度：flash/pro 都支持 low|high|max
       if (isDeepSeek) {
@@ -3194,35 +3640,69 @@ load(); setInterval(load, 5000);
         if (effort) payload.reasoning_effort = effort
       }
       payload.temperature = temperature
-      const up = await fetch(new URL(chatUrlOf(prov.baseUrl)), {
-        method: 'POST',
-        headers: { authorization: `Bearer ${prov.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const body = await up.json()
-      return { body, status: up.status, model: useModel, finish: body?.choices?.[0]?.finish_reason }
+      // 同题并发去重：OCS 重试/多窗口会对同一题同时打进来，payload 一致就共用一次上游请求
+      const sig = [wantModel, temperature, wantMax, sysMsg, userMsg].join('\u0000')
+      if (INFLIGHT.has(sig)) {
+        METRICS.dedupSaved++
+        return { ...(await INFLIGHT.get(sig)), dedup: true }
+      }
+      const task = (async () => {
+        // 上游超时：旧代码没设超时，上游卡住会一直挂着（OCS 侧 60s 先到，但 relay 线程不释放）
+        const timeoutMs = Number(cfg.timeoutMs) || 45000
+        const up = await fetch(new URL(chatUrlOf(prov.baseUrl)), {
+          method: 'POST',
+          headers: { authorization: `Bearer ${prov.apiKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(timeoutMs),
+        })
+        const body = await up.json()
+        return { body, status: up.status, model: wantModel, maxTokens: wantMax, finish: body?.choices?.[0]?.finish_reason }
+      })()
+      INFLIGHT.set(sig, task)
+      try {
+        return await task
+      } finally {
+        INFLIGHT.delete(sig)
+      }
     }
+    // 双采样（可选，默认关）：判断题这类二选一题，两次不一致就交给强模型裁决
+    const consensusWanted =
+      Boolean(DIFF.enabled) &&
+      Boolean(DIFF.consensus && DIFF.consensus.enabled) &&
+      Array.isArray(DIFF.consensus && DIFF.consensus.types) &&
+      DIFF.consensus.types.includes(type)
 
+    // 答案里的字母是否都落在「本题实际选项」里（越界 = 幻觉，例如 4 个选项却回 ABCD+E）
+    const letterOutOfRange = (a) => {
+      if (!wantsLetter || !a) return false
+      const s = String(a).toUpperCase().replace(/[^A-H]/g, '')
+      return Boolean(s) && [...s].some((ch) => !optionsSet.has(ch))
+    }
     try {
-      let { body, status } = await askOnce(sys, baseMsg, 0.2, model)
+      // 双采样：只在 consensus.enabled 时多要一个样本，不一致交给强模型裁决
+      const secondSample = consensusWanted
+        ? askOnce(sys, baseMsg, 0.8, model, maxTok).catch(() => null)
+        : null
+      let { body, status } = await askOnce(sys, baseMsg, 0.2, model, maxTok)
       let parsed = parseAnswer(body.choices?.[0]?.message?.content, wantsLetter, options)
       let answer = parsed.answer
       let retried = false
       let usage = body.usage
 
       // 思考 token 吃光额度（finish_reason=length，content 为空）→ 提高额度重试一次
+      // 旧代码改的是 cfg.maxTokens，而 payload 里 max_tokens 是写死的 2048 → 重试等于没提额度。
       if (!answer && body?.choices?.[0]?.finish_reason === 'length') {
         try {
-          const bigger = Math.min(16384, Math.max(8192, (Number(cfg.maxTokens) || 2048) * 2))
-          const payloadTry = cfg
-          const prev = cfg.maxTokens
-          cfg.maxTokens = bigger
-          const again = await askOnce(sys, baseMsg, 0.2, model)
-          cfg.maxTokens = prev
+          const bigger = tieringOn()
+            ? Math.max(Number(DIFF.retryMaxTokens) || 8192, Number(DIFF.hardMaxTokens) || 4096)
+            : Math.min(16384, Math.max(8192, baseMaxTokens * 2))
+          const again = await askOnce(sys, baseMsg, 0.2, model, bigger)
           if (again.body?.choices?.[0]?.message?.content) {
             body = again.body
             status = again.status
             usage = body.usage ?? usage
+            maxTok = bigger
+            tierReasons.push('length-retry')
             parsed = parseAnswer(body.choices?.[0]?.message?.content, wantsLetter, options)
             answer = parsed.answer
             retried = true
@@ -3230,22 +3710,52 @@ load(); setInterval(load, 5000);
         } catch {}
       }
 
+      // 双采样不一致：当成「不确定」，交给下面的升级分支
+      if (secondSample) {
+        try {
+          const s = await secondSample
+          const pv = parseAnswer(s?.body?.choices?.[0]?.message?.content, wantsLetter, options)
+          if (pv.answer && answer && pv.answer !== answer) {
+            answer = ''
+            tierReasons.push('consensus-diff')
+            retried = true
+          }
+        } catch {}
+      }
+
       // 401/402 是 Key/余额问题，重试也没用，直接返回错误
       const retryable = status !== 401 && status !== 402 && status !== 400
-      // 答不出来就换更强模型再来一次（同一模型则用更硬的约束）
-      if (!answer && retryable && cfg.retryOnEmpty !== false) {
+      // 空答案 / 字母越界 → 升级一次（有 hardModel 就用强模型 + 大额度，否则同模型加强约束）
+      // 字母越界只在分级开启时处理：关着的时候保持旧行为（照旧把答案交给脚本判）
+      const invalidLetters = tieringOn() && letterOutOfRange(answer)
+      if ((!answer || invalidLetters) && retryable && cfg.retryOnEmpty !== false) {
         retried = true
+        if (!answer) tierReasons.push('empty')
+        if (invalidLetters) tierReasons.push('bad-letters')
         const strictSys =
-          sys + '\n重要：只允许输出答案本身，不得输出任何文字、解释或选项内容。'
+          sys + '\n重要：只允许输出答案本身，不得输出任何文字、解释或选项内容。' +
+          (optionsSet.size ? '\n可选字母只有 ' + [...optionsSet].sort().join('') + '，不得输出其它字母。' : '')
         const strictMsg = baseMsg + '\n只输出答案。'
-        const nextModel = hardModel && model !== hardModel ? hardModel : model
-        const second = await askOnce(strictSys, strictMsg, 0, nextModel)
+        // 图片题禁止升级到 pro：pro 不支持图片输入，升上去等于丢掉图，只会更慢更贵。
+        const canUpgrade = Boolean(hardModel) && model !== hardModel && visionOk
+        const nextModel = canUpgrade ? hardModel : model
+        const nextMax = canUpgrade
+          ? (Number(DIFF.hardMaxTokens) || 4096)
+          : Math.max(maxTok, Number(DIFF.retryMaxTokens) || 8192)
+        const second = await askOnce(strictSys, strictMsg, 0, nextModel, nextMax)
+        maxTok = nextMax
         body = second.body
         status = second.status
         model = second.model
         usage = body.usage ?? usage
         parsed = parseAnswer(body.choices?.[0]?.message?.content, wantsLetter, options)
         answer = parsed.answer
+        // 升级后仍然越界 → 宁可不答，也不把幻觉字母交给脚本
+        if (letterOutOfRange(answer)) {
+          answer = ''
+          tierReasons.push('bad-letters-final')
+        }
+        if (canUpgrade) tierReasons.push('upgrade:' + nextModel)
       }
 
       // 多空填空被粘成一句话时，再问一次让模型拆成 | 形式
@@ -3394,10 +3904,20 @@ load(); setInterval(load, 5000);
 
       if (answer) cachePut(title, answer)
 
-      const yuan = estimate(usage)
+      const yuan = estimate(usage, model, answerProv.source === 'provider' ? answerProv.name : '')
+      // 指标：只在进程内累计，重启归零（/metrics 只读）
+      const tierName = tieringOn() ? (tierHard ? 'hard' : 'easy') : 'off'
+      bump(METRICS.byTier, tierName)
+      bump(METRICS.byModel, model)
+      bump(METRICS.byType, type)
+      for (const rsn of tierReasons) bump(METRICS.escalateReasons, rsn)
+      if (!answer) bump(METRICS.emptyByModel, model)
+      METRICS.costYuan += yuan
       log(
-        `answer ${type} ${status} ${Date.now() - started}ms ~¥${yuan.toFixed(5)} [${model}] ` +
-          `${retried ? '[retry] ' : ''}${checked ? (changed ? '[check:改] ' : '[check:过] ') : ''}q="${title.slice(0, 24)}" -> ${answer || '(空)'}`,
+        `answer ${type} ${status} ${Date.now() - started}ms ~¥${yuan.toFixed(5)} [${model}]` +
+          (answerProv.source === 'provider' ? ` [p:${answerProv.name}]` : '') +
+          (tieringOn() ? ` [tier:${tierName}${mode !== 'auto' ? ':mode=' + mode : ''}${tierReasons.length ? ':' + tierReasons.join(',') : ''}]` : '') +
+          ` ${retried ? '[retry] ' : ''}${checked ? (changed ? '[check:改] ' : '[check:过] ') : ''}q="${title.slice(0, 24)}" -> ${answer || '(空)'}`,
       )
       // 实在没答案就蒙一个（单选取随机字母，多选随机 2 个，判断随机对/错）
       if (!answer && cfg.guessWhenEmpty) {
@@ -3434,7 +3954,14 @@ load(); setInterval(load, 5000);
       })
       if (RECENT.length > 200) RECENT.shift()
 
-      return json(res, 200, { question: title, answer, model: body.model ?? '', error: errText }, req)
+      return json(res, 200, {
+        question: title,
+        answer,
+        model: body.model ?? model,
+        error: errText,
+        ...(tieringOn() ? { tier: tierHard ? 'hard' : 'easy', mode, tierReasons, maxTokens: maxTok } : {}),
+        ...(answerProv.source === 'provider' ? { provider: answerProv.name } : {}),
+      }, req)
     } catch (e) {
       log(`answer error ${e.message}`)
       // 网络/上游异常也回 200：OCS 只认 answer，200 才能把 error 带回去给人看

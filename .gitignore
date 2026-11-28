@@ -29,6 +29,12 @@ monitor/history.jsonl
 monitor/cache/
 monitor/alerts/
 
+# ---- 「答题模型」运行期状态（浮标选的档位/线路，中继每次点击都会改写；运行期数据，不入库）----
+# 锚定仓库根：不锚定的话，将来 docs/ 里放同名文件会被静默吞掉
+/answer-mode.json
+# ---- 答题缓存（题目→答案，含具体课程题干，属运行期数据与课程内容，不入库）----
+/cache.json
+
 # ---- 系统噪声 ----
 Thumbs.db
 desktop.ini
