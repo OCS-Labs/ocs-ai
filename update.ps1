@@ -111,7 +111,17 @@ try {
     $h = Test-Up $port0
     if (-not $h) {
         Write-Host '   隐藏启动没起来，改用直接拉起' -ForegroundColor Yellow
-        Start-Process -FilePath (Join-Path $here 'node\node.exe') -ArgumentList 'server.mjs' -WorkingDirectory $here -WindowStyle Hidden
+        # 包内 node 优先，缺了退到系统 node（源码包按 .gitignore 不带 node\）
+        $nodeRun = Join-Path $here 'node\node.exe'
+        if (-not (Test-Path $nodeRun)) {
+            $sysNode = Get-Command node -ErrorAction SilentlyContinue | Where-Object { $_.CommandType -eq 'Application' } | Select-Object -First 1
+            if ($sysNode) { $nodeRun = $sysNode.Source }
+        }
+        if ($nodeRun -and (Test-Path $nodeRun)) {
+            Start-Process -FilePath $nodeRun -ArgumentList 'server.mjs' -WorkingDirectory $here -WindowStyle Hidden
+        } else {
+            Write-Host '   找不到 Node 运行时（node\node.exe 与系统 node 都没有），请重新解压带运行时的完整包' -ForegroundColor Red
+        }
         Start-Sleep -Seconds 3
     }
 

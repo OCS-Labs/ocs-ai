@@ -14,11 +14,33 @@ if ($here -match 'WinRAR\$|Rar\$|7zO|\\Temp\\') {
     Read-Host '按回车退出'
     exit 1
 }
-foreach ($need in @('install-silent.ps1', 'server.mjs', 'node\node.exe', '题库配置.txt')) {
+foreach ($need in @('install-silent.ps1', 'server.mjs', '题库配置.txt')) {
     if (-not (Test-Path (Join-Path $here $need))) {
         Write-Host ''
         Write-Host ('[错误] 缺少文件：' + $need) -ForegroundColor Red
         Write-Host '       请把整个压缩包解压成文件夹（不要只解一个文件），再运行。' -ForegroundColor Yellow
+        Write-Host '       若目录里别的文件都在、只缺这一个，说明包本身不完整，请重新下载完整包。' -ForegroundColor Yellow
+        Write-Host ''
+        Read-Host '按回车退出'
+        exit 1
+    }
+}
+
+# ---- Node 运行时：包内 node\node.exe 优先，没有就退到系统 node（与 start.cmd、install-silent.ps1 一致）----
+# 为什么不再把 node\node.exe 列进上面的必需项：git archive 出的包按 .gitignore 不带 node\，
+# 列成必需项会把「包缺运行时」误判成「用户没解压完整」（v2.2.0 及更早就是这样翻车的）。
+if (-not (Test-Path (Join-Path $here 'node\node.exe'))) {
+    $sysNode = Get-Command node -ErrorAction SilentlyContinue | Where-Object { $_.CommandType -eq 'Application' } | Select-Object -First 1
+    if ($sysNode) {
+        Write-Host ''
+        Write-Host ('[提示] 这个包没带 node\node.exe，改用系统已装的 Node：' + $sysNode.Source) -ForegroundColor Yellow
+        Write-Host '       本机能装能用；换一台没装 Node 的电脑会缺运行时，建议改用带运行时的完整包。' -ForegroundColor Gray
+    } else {
+        Write-Host ''
+        Write-Host '[错误] 找不到 Node 运行时（包内 node\node.exe 和系统 node 都没有）。' -ForegroundColor Red
+        Write-Host '       1. 目录里没有 node 文件夹：你下的是「源码包」，它不带运行时，请改用带运行时的完整包；' -ForegroundColor Yellow
+        Write-Host '       2. 目录里有 node 文件夹但不全：重新完整解压一次；' -ForegroundColor Yellow
+        Write-Host '       3. 临时救急：装 https://nodejs.org 的 LTS 版，或把别的机器上的 node\node.exe 拷进本目录 node\ 下。' -ForegroundColor Yellow
         Write-Host ''
         Read-Host '按回车退出'
         exit 1

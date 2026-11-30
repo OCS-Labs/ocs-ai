@@ -15,6 +15,14 @@
   - 验证：`node --check` 三个文件全过；探针 `POST /answer?account=accD` 后 `usage.log` 出现 `acc=accD`，`/health` 与 `/metrics` 的 `byAccount.accD` 正确，`/api/snapshot` 的 `cost.byAccount` 聚合出 default(614 次/¥1.45) 与 accD(1 次/¥0.0012)。
   - 是否需重启：是（中继重启才加载新代码；面板刷新页面即生效）。
 
+- **修复：出包漏掉 node\node.exe，安装被误判成「没解压完整」（`install.ps1` / `update.ps1` / 新增 `scripts/make-archive.ps1`）**
+  - 现象：解压 v2.2.0 / v2.1.4 的包双击「一键安装」，黑窗口立刻红字 `[错误] 缺少文件：node\node.exe` +「请把整个压缩包解压成文件夹（不要只解一个文件），再运行」，回车即退（exit 1），装不上。
+  - 根因：出包走的是 `git archive`（`docs-内部/v2.2.0-更新说明-对外.md:190` 记的命令），而 `.gitignore:11` 忽略 `node/`，所以包天然不含运行时；`install.ps1:17` 又把 `node\node.exe` 列进必需项，缺了就套「没解压完整」的文案，把包的问题说成用户的问题。实测 `release/ocs-ai-v2.2.0.zip` 147 条 entry 只缺 `node/node.exe`。同轮还发现 GitHub Release v2.2.0 的 assets 为空，收包人只能下源码 zip，同样是 git 树 → 必踩。
+  - 做法：`install.ps1` 必需项去掉 `node\node.exe`，改为「包内 `node\node.exe` → 系统 `node` → 都没有才报错」（:29-47），报错文案分「下的是源码包 / 解压不全 / 临时装 Node」三种；`update.ps1:114` 直接拉起前先解析 Node，都没有时给红字提示而不是静默失败；新增 `scripts/make-archive.ps1`：`git archive` 后注入 `node\node.exe`，复核 6 个必需文件齐全、拒绝 `config.json` / `usage.log` / `*.local.txt` / `browser-profile*` 进包，最后打印大小与 SHA256（`-Out` / `-Ref` / `-NodeExe` 可覆盖）。
+  - 验证：三个 `.ps1` 过 `[System.Management.Automation.Language.Parser]::ParseFile`；把 `node\` 挪走跑 `install.ps1`，走系统 node 分支并打印 `[提示] … D:\Programs\nodejs\node.exe`，喂假 key 停在 key 校验；PATH 里去掉 node 再跑，打印三条可操作指引后 exit 1；新脚本出的包 149 条 entry / 37,177,931 字节，`Expand-Archive` 解压后中文名正常、`node.exe --version` = v24.21.0。
+  - 文档：`docs/文件索引.md` 受控文件 133 → 134、发布自动化 15 → 16、哈希表 132 → 133 行；`校验与说明.md` 补 1 行并重算本轮改动条目。
+  - 是否需重启：否（只影响下一次出包与安装）。
+
 ### v2.2.0
 
 **功能版**：把「用哪个模型答题」从托盘窗口搬到了学习通页面右下角——三档（省 / 自动 / 准）随时切，供应商也能就地切换；中继配套做难度分级、多供应商路由与成本闸门。另修掉托盘「模型设置」点供应商下拉必闪退的老 bug。不改安装流程、不改题库格式。
