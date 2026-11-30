@@ -2449,7 +2449,27 @@ load(); setInterval(load, 5000);
       if (!pick) {
         return json(res, 404, { error: { message: '包目录下未找到 OCS-*.user.js（' + here + '）' } }, req)
       }
-      const buf = fs.readFileSync(pick.full)
+      const raw = fs.readFileSync(pick.full)
+      // 直接在浏览器打开本地址（没装篡改猴）时，浏览器把脚本当纯文本显示，满屏是 @match。
+      // 在元数据块后面插一段注释，让第一眼看到的就是「你缺什么、怎么补」。
+      const MARK = Buffer.from('// ==/UserScript==')
+      const at = raw.indexOf(MARK)
+      const HINT = Buffer.from([
+        '',
+        '// ─────  你为什么会看到这一页  ──────────────────────────────',
+        '// 正常情况：浏览器里装了并启用「篡改猴」，打开本地址会直接弹「安装」窗口。',
+        '// 你现在看到的是源码 —— 说明篡改猴还没装或没启用，本地址暂时只是把脚本当文本显示。',
+        '// 先补这两步，再回来刷新本页：',
+        '//   ① 装篡改猴：Edge 打开 edge://extensions → 左下「获取扩展」→ 搜 Tampermonkey → 添加；',
+        '//                Chrome 打开 chrome://extensions → 打开应用商店 → 搜 Tampermonkey → 添加。',
+        '//   ② 扩展页右上角打开「开发者模式」，再点篡改猴「详细信息」→ 打开「允许用户脚本」。',
+        '// 有的浏览器会把本地址直接下载成 .js 文件，原因同上：篡改猴还没接住它。',
+        '// 详细图文见压缩包里的「使用教程.md」第四节第 1、2 步。',
+        '// ─────────────────────────────────────────────────────────',
+      ].join('\n'), 'utf8')
+      const buf = (at >= 0 && HINT.length)
+        ? Buffer.concat([raw.subarray(0, at + MARK.length), HINT, raw.subarray(at + MARK.length)])
+        : raw
       res.writeHead(200, {
         'content-type': 'text/plain; charset=utf-8',
         'cache-control': 'no-store',

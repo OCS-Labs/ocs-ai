@@ -126,6 +126,13 @@ if ($alive) {
     Write-Host ('  ' + $url) -ForegroundColor White
     Write-Host '（浏览器里打开这个地址，点「安装」就行）' -ForegroundColor Gray
     Write-Host ''
+    Write-Host '浏览器那边还得你自己点两步（脚本没法代劳：Chrome/Edge 不允许程序静默装扩展、' -ForegroundColor Yellow
+    Write-Host '也不允许程序代开「开发者模式」，这是浏览器的安全边界）：' -ForegroundColor Yellow
+    Write-Host '  ① 装「篡改猴」：Edge 打开 edge://extensions → 左下「获取扩展」→ 搜 Tampermonkey → 添加；' -ForegroundColor Gray
+    Write-Host '                   Chrome 打开 chrome://extensions → 打开应用商店 → 搜 Tampermonkey → 添加。' -ForegroundColor Gray
+    Write-Host '  ② 扩展页右上角打开「开发者模式」，再点篡改猴「详细信息」→ 打开「允许用户脚本」。' -ForegroundColor Gray
+    Write-Host '  ③ ①② 做完再回上面的安装页点「安装」；要是打开后变成下载了一个 .js 文件，就是这两步还没做。' -ForegroundColor Gray
+    Write-Host ''
     $ans = Read-Host '要我现在帮你打开安装页吗？（回车=打开，输入 n=不打开）'
     if ($ans -ne 'n' -and $ans -ne 'N') {
         $chrome = @(
