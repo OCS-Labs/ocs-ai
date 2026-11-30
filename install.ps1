@@ -174,5 +174,10 @@ if ($alive) {
 
 Write-Host ''
 Write-Host '----------------------------------------------' -ForegroundColor Cyan
-Write-Host '托盘图标在右下角 ^ 里：双击开状态页，右键可重启/停止/退出。' -ForegroundColor Gray
+if ($mode -eq 'conservative') {
+    Write-Host '保守模式没有托盘图标：桌面「AI 答题中继」双击就是那个可见的黑窗口，关掉即停服务。' -ForegroundColor Gray
+    Write-Host '想要右下角托盘：双击安装目录里的「启动（托盘）.cmd」（它会接管中继，黑窗口就可以关掉）。' -ForegroundColor Gray
+} else {
+    Write-Host '托盘图标在右下角 ^ 里：双击开状态页，右键可重启/停止/退出。' -ForegroundColor Gray
+}
 Read-Host '按回车退出'
