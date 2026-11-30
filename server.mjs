@@ -351,6 +351,7 @@ const METRICS = {
   day: new Date().toISOString().slice(0, 10),
   costYuan: 0,
   byTier: {}, byModel: {}, byType: {}, escalateReasons: {}, emptyByModel: {},
+  byAccount: {},   // { accD: { calls, costYuan } }：按答题账号分桶（随日重置）
   dedupSaved: 0, budgetSkips: 0, cacheHits: 0,
 }
 function bump(map, key) { map[key] = (map[key] || 0) + 1 }
@@ -392,7 +393,7 @@ function classifyDifficulty({ type, title, options, images, allowImages }) {
 }
 function budgetBlocked() {
   const day = todayKey()
-  if (METRICS.day !== day) { METRICS.costYuan = 0; METRICS.day = day }
+  if (METRICS.day !== day) { METRICS.costYuan = 0; METRICS.byAccount = {}; METRICS.day = day }
   const cap = Number(BUDGET.dailyYuan) || 0
   return cap > 0 && METRICS.costYuan >= cap
 }
@@ -473,6 +474,7 @@ function metricsSnapshot() {
     startedAt: METRICS.startedAt,
     day: METRICS.day,
     costYuan: Number(METRICS.costYuan.toFixed(5)),
+    byAccount: Object.fromEntries(Object.entries(METRICS.byAccount).map(([k, v]) => [k, { calls: v.calls, costYuan: Number(v.costYuan.toFixed(5)) }])),
     counts: {
       byTier: METRICS.byTier,
       byModel: METRICS.byModel,
@@ -496,7 +498,7 @@ function metricsSnapshot() {
       rules: DIFF.rules,
       consensus: DIFF.consensus,
     },
-    budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), blocked: budgetBlocked() },
+    budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), byAccount: METRICS.byAccount, blocked: budgetBlocked() },
   }
 }
 
@@ -2292,7 +2294,7 @@ async function handle(req, res) {
         easyMaxTokens: Number(DIFF.easyMaxTokens) || 1024,
         hardMaxTokens: Number(DIFF.hardMaxTokens) || 4096,
       },
-      budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), blocked: budgetBlocked() },
+      budget: { dailyYuan: Number(BUDGET.dailyYuan) || 0, spentToday: Number(METRICS.costYuan.toFixed(5)), byAccount: METRICS.byAccount, blocked: budgetBlocked() },
     }, req)
   }
 
@@ -3460,6 +3462,8 @@ load(); setInterval(load, 5000);
     const options = String(q.options ?? '').trim()
     const type = String(q.type ?? 'single').trim()
     const blanksHint = Number(q.blanks) || 0
+    // 账号归属：请求体 account > ?account= > x-ocs-account 头；都不给 = default（旧行为）
+    const account = String(q.account || url.searchParams.get('account') || req.headers['x-ocs-account'] || '').trim() || 'default'
 
     // 本地缓存命中：直接返回（0 秒、不花钱）
     if (title) {
@@ -3913,10 +3917,14 @@ load(); setInterval(load, 5000);
       for (const rsn of tierReasons) bump(METRICS.escalateReasons, rsn)
       if (!answer) bump(METRICS.emptyByModel, model)
       METRICS.costYuan += yuan
+      const acc = account || 'default'
+      const accSlot = METRICS.byAccount[acc] || (METRICS.byAccount[acc] = { calls: 0, costYuan: 0 })
+      accSlot.calls++; accSlot.costYuan += yuan
       log(
         `answer ${type} ${status} ${Date.now() - started}ms ~¥${yuan.toFixed(5)} [${model}]` +
           (answerProv.source === 'provider' ? ` [p:${answerProv.name}]` : '') +
           (tieringOn() ? ` [tier:${tierName}${mode !== 'auto' ? ':mode=' + mode : ''}${tierReasons.length ? ':' + tierReasons.join(',') : ''}]` : '') +
+          (acc !== 'default' ? ` acc=${acc}` : '') +
           ` ${retried ? '[retry] ' : ''}${checked ? (changed ? '[check:改] ' : '[check:过] ') : ''}q="${title.slice(0, 24)}" -> ${answer || '(空)'}`,
       )
       // 实在没答案就蒙一个（单选取随机字母，多选随机 2 个，判断随机对/错）
@@ -3939,6 +3947,7 @@ load(); setInterval(load, 5000);
         : (answer ? undefined : ('upstream ' + status + ' 返回空答案'))
       RECENT.push({
         at: new Date().toISOString(),
+        account: acc,
         type,
         title: title.slice(0, 120),
         options: String(options || '').slice(0, 400),

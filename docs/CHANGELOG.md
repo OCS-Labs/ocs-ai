@@ -4,7 +4,18 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.2.0（当前）
+### v2.3.0（当前）
+
+**功能版**：答题花费可以按账号看了——中继给每次付费调用记 `acc=`，监控面板与 `/health`、`/metrics` 按账号分桶，脚本把浏览器账号带进请求。
+
+- **新增：按账号花费监控（`server.mjs` / `monitor.mjs` / `monitor/public/index.html`）**
+  - 做法：`/answer` 按「请求体 `account` > 查询串 `?account=` > 请求头 `x-ocs-account`」取账号（缺省 `default`），付费调用按账号累计次数与花费；`usage.log` 在 tier 段后追加 `acc=<账号>`（默认账号不写，省日志体积）；`RECENT` 与 `/health`、`/metrics` 的 `byAccount` 同步暴露。
+  - 面板：`monitor` 重写 `ANS_RE` 解析 `acc=` 段，`/api/snapshot` 与 `/api/answers` 增加 `account` 字段与 `cost.byAccount`（今日/累计次数与花费），面板组件表在中继行下按账号列出今日花费。
+  - 脚本：`OCS-5.6.3-鱼鱼版.user.js` 的 `RELAY` 常量改为带 `?account=`（取 `localStorage['ocs-account']`，取不到就不带），GM_xmlhttpRequest 与 fetch 两路都生效。
+  - 验证：`node --check` 三个文件全过；探针 `POST /answer?account=accD` 后 `usage.log` 出现 `acc=accD`，`/health` 与 `/metrics` 的 `byAccount.accD` 正确，`/api/snapshot` 的 `cost.byAccount` 聚合出 default(614 次/¥1.45) 与 accD(1 次/¥0.0012)。
+  - 是否需重启：是（中继重启才加载新代码；面板刷新页面即生效）。
+
+### v2.2.0
 
 **功能版**：把「用哪个模型答题」从托盘窗口搬到了学习通页面右下角——三档（省 / 自动 / 准）随时切，供应商也能就地切换；中继配套做难度分级、多供应商路由与成本闸门。另修掉托盘「模型设置」点供应商下拉必闪退的老 bug。不改安装流程、不改题库格式。
 

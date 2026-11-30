@@ -258,7 +258,7 @@ async function collectWatch() {
 }
 
 // ---------- 3. usage.log：费用聚合 + 全量答题记录索引 ----------
-const ANS_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) answer (\S+) (\d+) (\d+)ms ~¥([\d.]+) \[([^\]]+)\]( (?:\[[a-z]+\] )*)q="([\s\S]*)"\s*->\s*([\s\S]*)$/
+const ANS_RE = /^(\d{4}-\d{2}-\d{2}T[\d:.]+Z) answer (\S+) (\d+) (\d+)ms ~¥([\d.]+) \[([^\]]+)\]( [^q]*?(?:\[[^\]]*\] )*)q="([\s\S]*)"\s*->\s*([\s\S]*)$/
 const answers = []        // 全量答题记录（按时间升序）
 let answersRevision = 0
 let usageScan = { size: 0, mtime: 0, readBytes: 0, truncated: false, lines: 0, badLines: 0 }
@@ -289,14 +289,15 @@ function parseAnswers(force) {
       if (!m) { if (line.includes(' answer ')) bad++; continue }
       const at = m[1], type = m[2], status = Number(m[3]), ms = Number(m[4]), cost = Number(m[5]) || 0, model = m[6]
       const flag = (m[7] || '').trim()
+      const account = ((m[0] || '').match(/acc=(\S+)/) || [])[1] || ''
       const q = m[8], answer = m[9].trim()
       const d = new Date(at)
-      answers.push({ at, tLocal: isoLocal(d), day: dayKey(d), hour: hourKey(d), type, status, ms, cost, model, q, answer, flag, ok: status === 200 && !!answer })
+      answers.push({ at, tLocal: isoLocal(d), day: dayKey(d), hour: hourKey(d), type, status, ms, cost, model, q, answer, flag, account, ok: status === 200 && !!answer })
     }
     answersRevision++
     usageScan = { size: st.size, mtime: st.mtimeMs, readBytes: Math.min(st.size, MAX), truncated, lines, badLines: bad }
   }
-  const agg = { totalCost: 0, totalCount: 0, todayCost: 0, todayCount: 0, byType: {}, byModel: {}, lastAt: null, lastMs: 0, msSum: 0, errCount: 0 }
+  const agg = { totalCost: 0, totalCount: 0, todayCost: 0, todayCount: 0, byType: {}, byModel: {}, byAccount: {}, lastAt: null, lastMs: 0, msSum: 0, errCount: 0 }
   const todayKey = dayKey(Date.now())
   for (const a of answers) {
     agg.totalCost += a.cost; agg.totalCount++
@@ -306,6 +307,10 @@ function parseAnswers(force) {
     const m = agg.byModel[a.model] || (agg.byModel[a.model] = { count: 0, cost: 0 })
     m.count++; m.cost += a.cost
     if (a.day === todayKey) { agg.todayCost += a.cost; agg.todayCount++ }
+    const ac = a.account || 'default'
+    const aa = agg.byAccount[ac] || (agg.byAccount[ac] = { count: 0, cost: 0, todayCount: 0, todayCost: 0 })
+    aa.count++; aa.cost += a.cost
+    if (a.day === todayKey) { aa.todayCount++; aa.todayCost += a.cost }
     if (!agg.lastAt) { agg.lastAt = a.at; agg.lastMs = a.ms } else { agg.lastAt = a.at; agg.lastMs = a.ms }
     agg.msSum += a.ms
   }
@@ -577,7 +582,7 @@ function buildSnapshot(ctx) {
         '缓存命中': h && h.cache ? String(h.cache.hits || 0) : '—',
         '监听': '127.0.0.1:8787'
       },
-      cost: { today: cost, total: usage.ok ? usage.agg.totalCost : null, note: '上游 API 实际计费（usage.log）' },
+      cost: { today: cost, total: usage.ok ? usage.agg.totalCost : null, byAccount: usage.ok ? usage.agg.byAccount : null, note: '上游 API 实际计费（usage.log）' },
       updatedAt: health.lastOkAt || null
     })
   }
@@ -774,7 +779,7 @@ function buildSnapshot(ctx) {
       todayCount: usage.agg.todayCount, totalCount: usage.agg.totalCount,
       avgPerQ: usage.agg.totalCount ? usage.agg.totalCost / usage.agg.totalCount : null,
       avgMs: usage.agg.totalCount ? usage.agg.msSum / usage.agg.totalCount : null,
-      byType: usage.agg.byType, byModel: usage.agg.byModel,
+      byType: usage.agg.byType, byModel: usage.agg.byModel, byAccount: usage.agg.byAccount,
       lastAt: usage.agg.lastAt,
       truncated: usage.agg.truncated,
       fileUpdatedAt: usage.stat.mtime

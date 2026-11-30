@@ -26839,7 +26839,10 @@ const infos = GM_info;
 /* ================= 鱼鱼兜底扫尾（不依赖 OCS 选择器） ================= */
 (function () {
   if (window.top !== window.self) return;
-  const RELAY = 'http://127.0.0.1:8787/answer';
+  // 账号维度：从 localStorage 读答题账号，附加到中继地址（?account=xxx），
+  // 中继按账号分桶计费（usage.log 记 acc=xxx，monitor 按账号聚合花费）。
+  const ACC = (() => { try { return localStorage.getItem('ocs-account') || '' } catch { return '' } })();
+  const RELAY = 'http://127.0.0.1:8787/answer' + (ACC ? '?account=' + encodeURIComponent(ACC) : '');
   const done = new Set();
   const busy = new Set();
 

@@ -476,6 +476,14 @@
       } else {
         cost = '<span class="cost"><span class="big muted">不计费</span><span class="note">'+esc(c.cost&&c.cost.note||'')+'</span></span>';
       }
+      var byAcc = (c.cost && c.cost.byAccount) ? Object.keys(c.cost.byAccount) : [];
+      if(byAcc.length > 1){
+        cost += '<span class="note" style="display:block;margin-top:2px">按账号：'
+             + byAcc.slice().sort(function(a,b){ return (c.cost.byAccount[b].todayCost||0)-(c.cost.byAccount[a].todayCost||0) }).map(function(a){
+                 return esc(a==='default'?'默认':a)+' '+fmtMoney(c.cost.byAccount[a].todayCost)+'（今日 '+c.cost.byAccount[a].todayCount+' 次）';
+               }).join(' · ')
+             + '</span>';
+      }
       var upd = c.updatedAt ? '<span class="upd">'+fmtTime(c.updatedAt)+'<br><span class="muted">'+relTime(c.updatedAt)+'</span></span>'
                             : '<span class="upd muted">不可用</span>';
       var metrics = c.metrics ? Object.keys(c.metrics).map(function(k){ return esc(k)+'：'+esc(c.metrics[k]) }).join(' ｜ ') : '';
