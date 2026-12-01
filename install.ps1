@@ -82,7 +82,10 @@ if ($key) { $psArgs += @('-Key', $key) }
 $out = & powershell @psArgs
 Write-Host $out -ForegroundColor DarkGray
 
+$skipVisible = $false
+$installed = $false
 if ("$out" -match '"ok":true') {
+    $installed = $true
     Write-Host ''
     Write-Host ('安装成功，模式：' + $mode) -ForegroundColor Green
     Write-Host '浏览器打开 http://127.0.0.1:8787/health 可随时检查服务是否在跑。' -ForegroundColor Gray
@@ -91,7 +94,50 @@ if ("$out" -match '"ok":true') {
     }
 } else {
     Write-Host ''
-    Write-Host '安装没成功，请把本窗口截图发给打包者。' -ForegroundColor Red
+    # 静默安装脚本最后输出的那行 JSON 里的 reason 就是病因。翻成人话：
+    # 能自己修的（写不进去、Key 不对）不该让人去群里问「我截图发你」。
+    $jsonLine = ''
+    foreach ($ln in @($out)) { if ("$ln" -match '"ok"\s*:') { $jsonLine = "$ln" } }
+    $reason = ''
+    if ($jsonLine) { try { $reason = [string](($jsonLine | ConvertFrom-Json).reason) } catch { } }
+    if (-not $reason) { $reason = ([string]$out).Trim() }
+    $reasonCode = ($reason -split ':')[0].Trim()
+
+    if ($reasonCode -eq 'access_denied') {
+        $deniedFile = ''
+        $parts = $reason -split ': ', 2
+        if ($parts.Count -gt 1) { $deniedFile = $parts[1].Trim() }
+        $deniedDir = $here
+        if ($deniedFile) { try { $deniedDir = [IO.Path]::GetDirectoryName($deniedFile) } catch { } }
+        Write-Host '[装不上] 当前账户没有写入安装文件夹的权限。' -ForegroundColor Red
+        Write-Host ('  路径：' + $deniedDir) -ForegroundColor White
+        Write-Host ''
+        Write-Host '这不是包坏了，是文件权限。按顺序试，多数人第 1 步就好了：' -ForegroundColor Yellow
+        Write-Host ('  1. 右键「' + $deniedDir + '」→ 属性 → 取消勾选「只读」→ 确定，再重跑「一键安装.cmd」。') -ForegroundColor Gray
+        Write-Host '  2. 还不行：把整个文件夹剪切到 D:\OCS-AI 或「文档」下面，再双击「一键安装.cmd」。' -ForegroundColor Gray
+        Write-Host '     （D:\ 根目录、Program Files、别人建的目录，本机账户常常只有读权限）' -ForegroundColor DarkGray
+        Write-Host '  3. 装了 360 / 火绒 / 电脑管家：把这个文件夹加入信任区（或暂时退出）再装。' -ForegroundColor Gray
+        Write-Host ''
+        Write-Host '想自己确认权限，在这个窗口执行：' -ForegroundColor Gray
+        Write-Host ('  icacls "' + $deniedDir + '"') -ForegroundColor DarkGray
+        Write-Host '  （要是这条命令回的也是「拒绝访问」，就别折腾权限了，直接做第 2 步换目录）' -ForegroundColor DarkGray
+        Write-Host '改完不用关本窗口，直接重跑一次安装即可。' -ForegroundColor Cyan
+        $skipVisible = $true
+    } elseif ($reasonCode -eq 'bad_key') {
+        Write-Host '[装不上] 这个 Key 不是 sk- 开头的。' -ForegroundColor Red
+        Write-Host '         到 https://platform.deepseek.com 左侧「API keys」重新复制一个，再跑一次安装。' -ForegroundColor Gray
+        $skipVisible = $true
+    } elseif ($reasonCode -eq 'no_key') {
+        Write-Host '[装不上] 还没填 API Key。' -ForegroundColor Red
+        Write-Host '         重跑「一键安装.cmd」，把 sk- 开头的 Key 粘进去就行。' -ForegroundColor Gray
+        $skipVisible = $true
+    } elseif ($reasonCode -eq 'relay_not_running') {
+        Write-Host '[装不上] Key 已经写进去了，但中继进程没起来（端口被占或被杀软拦了）。' -ForegroundColor Red
+        Write-Host '         下面会打开一个黑窗口写出具体原因。' -ForegroundColor Gray
+    } else {
+        Write-Host '安装没成功，请把本窗口截图发给打包者。' -ForegroundColor Red
+        if ($reason) { Write-Host ('  原因：' + $reason) -ForegroundColor DarkGray }
+    }
 }
 
 Write-Host ''
@@ -118,7 +164,7 @@ for ($i = 0; $i -lt 20; $i++) {
 }
 
 Write-Host ''
-if ($alive) {
+if ($alive -and -not $skipVisible) {
     $url = 'http://127.0.0.1:' + $port + '/ocs.user.js'
     Write-Host '服务已启动。' -ForegroundColor Green
     Write-Host ''
@@ -156,7 +202,7 @@ if ($alive) {
         $ansPdf = Read-Host '要顺便打开教程 PDF 吗？（回车=打开，n=不打开）'
         if ($ansPdf -ne 'n' -and $ansPdf -ne 'N') { Start-Process $pdf }
     }
-} else {
+} elseif (-not $skipVisible) {
     Write-Host ''
     Write-Host '[没起来] 中继没能启动（127.0.0.1:' + $port + ' 连不上）。' -ForegroundColor Red
     Write-Host ''
@@ -174,7 +220,10 @@ if ($alive) {
 
 Write-Host ''
 Write-Host '----------------------------------------------' -ForegroundColor Cyan
-if ($mode -eq 'conservative') {
+if (-not $installed) {
+    # 没装上就别讲托盘在哪 —— 那会让用户以为已经装好了
+    Write-Host '安装没有完成，照着上面的提示处理完再重跑一次「一键安装.cmd」。' -ForegroundColor Yellow
+} elseif ($mode -eq 'conservative') {
     Write-Host '保守模式没有托盘图标：桌面「AI 答题中继」双击就是那个可见的黑窗口，关掉即停服务。' -ForegroundColor Gray
     Write-Host '想要右下角托盘：双击安装目录里的「启动（托盘）.cmd」（它会接管中继，黑窗口就可以关掉）。' -ForegroundColor Gray
 } else {

@@ -4,7 +4,17 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.3.0（当前）
+### v2.3.1（当前）
+
+**修复版**：装不上时不再甩一句 .NET 原始异常——先自动清掉 `config.json` 的只读属性，真没权限就单独一个退出码 + 中文三步指引，并且不再误报「服务已启动」、不再弹那个让人误以为服务崩了的黑窗口。
+
+- **修复：`config.json` 写不进去时只说「安装没成功，请把本窗口截图发给打包者」（`install-silent.ps1` / `install.ps1` / `manifest.json`）**
+  - 现象：在一台 / 一个目录上装，黑窗口先吐一行 `{"ok":false,…,"reason":"Exception calling \"WriteAllText\" with \"3\" argument(s): \"Access to the path 'D:\\ocs-ai\\config.json' is denied.\""}`，紧接红字「安装没成功，请把本窗口截图发给打包者。」，然后弹出标题 `OCS AI relay - keep this window` 的可见黑窗口，里面服务却正常跑着、只是 `key=MISSING`——用户普遍理解成「服务崩了」，实际是安装脚本连 Key 都没写进去、服务从未被它启动过。
+  - 根因：`install-silent.ps1` 的 `[IO.File]::WriteAllText($cfg, …)` 抛 `UnauthorizedAccessException`，写 Key 失败 → 后面建快捷方式、起服务、轮询健康全部跳过 → 上层 `install.ps1` 轮询 `/health` 20 次全空 → 走「[没起来]」分支并弹可见窗口。异常被原样塞进 `reason`，上层只按 `"ok":true` 判成功，不认 `reason`，于是三种完全不同的原因（只读 / 目录没权限 / 杀软拦截）共用一句无信息量的提示。最常见的一种是**从别处拷来的 `config.json` 带只读属性**——`WriteAllText` 对只读文件报的正是 `Access to the path … is denied.`，和「目录没有写权限」一字不差，用户按提示去 `icacls` 授权往往毫无作用。
+  - 做法：① `install-silent.ps1` 写文件前先 `Get-Item -Force` 判 `ReadOnly` 属性并就地清除（双保险：属性清不掉仍会落到后面的异常分支）；② 新增退出码 **4 = `access_denied`**，`reason` 写成 `access_denied: <被拒绝的绝对路径>`，路径优先从异常消息里取（可能是 `usage.log` 或快捷方式而非 `config.json`），取不到才退回 `:24` 记下的 `$selfPath`；③ `install.ps1` 解析子进程输出的最后一行 JSON，按 `reason` 的冒号前段分流：`access_denied` 打印「这不是包坏了，是文件权限」+ 路径 + 三步（取消只读 → 换目录到 `D:\OCS-AI` 或「文档」→ 杀软信任区）+ 自查命令 `icacls "<目录>"`（并写明「这条命令也回『拒绝访问』就别折腾权限了，直接换目录」，因为 `icacls` 连目录都打不开时任何授权都是空谈），`bad_key` / `no_key` 各自给出该去哪重新拿 Key；④ 新增 `$skipVisible` / `$installed` 两个状态：装失败时**不再**打印「服务已启动」与托盘提示、**不再**弹可见窗口，改为一句「安装没有完成，照着上面的提示处理完再重跑一次「一键安装.cmd」。」；⑤ `manifest.json` 的 `install.exitCodes` 补 `"4": "access_denied"`，`version` 提到 2.3.1。
+  - 验证：`[System.Management.Automation.Language.Parser]::ParseFile` 对两个 `.ps1` 均无错误；在沙箱副本上实测三条路径——把 `config.json` 换成同名目录（必抛 `UnauthorizedAccessException`）→ 输出 `reason":"access_denied: …\\config.json"` 且 `exit=4`，上层打印完整三步指引、不弹可见窗口、不打印托盘提示；给 `config.json` 打 `ReadOnly` 后重跑 → 属性被自动清成 `None`、新 Key 写入成功；故意不填 Key / 填非 `sk-` → 分别命中 `no_key` / `bad_key` 文案。实测期间本机真实实例 `http://127.0.0.1:8787/health` 全程 `ok:true` 未受影响。
+  - 是否需重启：否（只影响安装流程本身）。但**改了受控文件，需按 `校验与说明.md` 重算哈希并重出包**，否则老包里还是旧安装器。
+### v2.3.0
 
 **功能版**：答题花费可以按账号看了——中继给每次付费调用记 `acc=`，监控面板与 `/health`、`/metrics` 按账号分桶，脚本把浏览器账号带进请求。
 

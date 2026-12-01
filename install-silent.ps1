@@ -7,7 +7,7 @@
 # -Mode standard       默认：隐藏窗口 + 开机自启 + 每 10 分钟自检
 # -Mode conservative   可见窗口、不写启动项、不隐藏：杀软误报率低，但每次开机要手动点一下
 #
-# 退出码：0 成功 / 2 没有 Key / 3 服务没起来
+# 退出码：0 成功 / 2 没有 Key / 3 服务没起来（reason 写明原因）/ 4 安装目录写不进去（reason=access_denied: <路径>）
 # 标准输出：一行 JSON 结果
 
 param(
@@ -21,6 +21,7 @@ $here = $PSScriptRoot
 $node = Join-Path $here 'node\node.exe'
 if (-not (Test-Path $node)) { $node = 'node' }
 $cfg = Join-Path $here 'config.json'
+$selfPath = [IO.Path]::GetFullPath($cfg)
 $result = [ordered]@{ ok = $false; keyConfigured = $false; mode = $Mode; port = 8787; health = $null; reason = '' }
 
 try {
@@ -67,6 +68,14 @@ try {
         $result.reason = 'no_key'
         ($result | ConvertTo-Json -Compress)
         exit 2
+    }
+    # 写之前先清只读属性：从别处拷来的 config.json 可能带只读，
+    # 那时 WriteAllText 只抛一句 "Access to the path ... is denied."，看不出是只读还是权限。
+    if (Test-Path -LiteralPath $cfg) {
+        $fi = Get-Item -LiteralPath $cfg -Force
+        if ($fi.Attributes -band [IO.FileAttributes]::ReadOnly) {
+            $fi.Attributes = ($fi.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly))
+        }
     }
     $text = ($json | ConvertTo-Json -Depth 6) + "`n"
     [IO.File]::WriteAllText($cfg, $text, (New-Object Text.UTF8Encoding($false)))
@@ -153,6 +162,23 @@ try {
         exit 3
     }
 } catch {
+    # 写不进去（只读拔不掉 / 目录 ACL 不给当前账户 / 杀软受控文件夹拦截）单独一个退出码，
+    # 否则上层只能把 .NET 的原始异常甩给用户，装不上的真正原因就丢了。
+    $ex = $_.Exception
+    $isDenied = $false
+    if ($ex -is [UnauthorizedAccessException]) { $isDenied = $true }
+    if ($ex.InnerException -is [UnauthorizedAccessException]) { $isDenied = $true }
+    if ($ex.Message -match 'denied|拒绝访问|0x80070005') { $isDenied = $true }
+    if ($isDenied) {
+        # 优先报出异常里真正提到的那条路径（可能是快捷方式、usage.log 而不是 config.json），
+        # 抓不到再退回 config.json 的绝对路径。
+        $deniedPath = $selfPath
+        $m = [regex]::Match($ex.Message, "'([^']+)'")
+        if ($m.Success -and $m.Groups[1].Value) { $deniedPath = $m.Groups[1].Value }
+        $result.reason = 'access_denied: ' + $deniedPath
+        ($result | ConvertTo-Json -Compress -Depth 5)
+        exit 4
+    }
     $result.reason = $_.Exception.Message
     ($result | ConvertTo-Json -Compress -Depth 5)
     exit 3
