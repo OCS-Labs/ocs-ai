@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '..');
 const distPath = process.argv[2]
   ? resolve(process.argv[2])
-  : join(repo, 'OCS-5.6.3-鱼鱼版.user.js');
+  : join(repo, 'OCS-5.8.0-鱼鱼版.user.js');
 
 const src = readFileSync(distPath, 'utf8').replace(/\r\n/g, '\n');
 

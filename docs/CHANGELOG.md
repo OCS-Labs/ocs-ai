@@ -4,7 +4,36 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.3.3（当前）
+### v2.4.0（当前）
+
+**对齐官方基线版**：本地用户脚本 5.6.3 对齐官方包 5.8.0（补齐官方功能、规范化），中继补官方 /api/page-log 端点；账号体系缩减为两账号（default + accB，各对应一个独立 Edge 浏览器）；包体裁剪 21 个无引用文件（134 → 113）。
+
+- **对齐：用户脚本 5.6.3 → 5.8.0（OCS-5.8.0-鱼鱼版.user.js）**
+  - 移植官方 5.8.0 相对 5.6.3 的全部差异：isFacePopupShown 探针加 try/catch 与 getBoundingClientRect 存在性检查；新增「选择题兜底 v2」整段（choiceDone / CHOICE_BOX_SEL / looksLikeChoiceBox / choiceBoxes / choiceOptions / isChosen / clickOption / sweepChoices，定时器 8s/3.5s）；新增「鱼鱼页面事件上报」IIFE（/api/page-log，5s flush + beforeunload，GM_xmlhttpRequest 优先、fetch keepalive 兜底）。
+  - 本地私有块全部保留：账号维度 RELAY（?account=）等一行未动。官方独有、本地未跟进的差异为零。
+  - 验证：node --check 通过；与官方 5.8.0 归一化 diff 仅剩本地账号维度 4 行 + 空行。改名走 scripts/rename-userscript.ps1，9 处引用同步（server.mjs、monitor、manifest、README、校验表、两个测试）。
+
+- **对齐：中继补官方 /api/page-log（server.mjs）**
+  - POST 追加页面事件（{at,url,msg}，上限 300），GET 返回最近 120 条；官方脚本的页面事件上报直接落这里，与官方端点语义一致。
+
+- **账号体系缩减为两账号（accounts.json + 文档 + 入口）**
+  - accounts.json 只留 default（第一账号主，profile browser-profile-edge）与 accB（第二，profile browser-profile-edge-accB，disableSync）；accC / accD 移除。托盘菜单、监控面板、启动器全部按 accounts.json 动态生成，脚本零改动。
+  - 删除 打开浏览器（第三账号）.cmd、打开浏览器（第四账号）.cmd、boot-url-accC.txt、boot-url-accD.txt；保留第二账号入口与切换入口。
+
+- **裁剪：删 21 个无引用文件（134 → 113 受控文件）**
+  - mobile-monitor/ 4（纯文档计划未实现）、docs/upstream-pr/ 3（上游 PR 草稿）、docs/ 发布说明-v1.101 / 可上游化改动清单 / 差异对比-本地vs官方5.6.1 / 维护记录-2026-11-26 / 超星弹窗卡死修复-2026-11-25 共 5、issue-人脸识别假阳性.txt 与 技术说明-人脸二维码自动获取.txt（.md 版保留）、题库配置（fetch备用）.txt、assets/icons/preview.png + shell-proof.png（文档配图）。全部无代码引用，原有功能零改动。
+  - 未跟踪历史目录（_bak/、release-pending/、scratch/）移出仓库到工作区 archive/，不进包。
+
+- **update.ps1 白名单同步**
+  - 去掉失效的 AGENTS.md；补 tray.ps1、open-browser-edge.ps1、ocs-autostart-companion.user.js、report-watch.mjs、auto-inspect.mjs、inspect-plan.json、jcdkz.ps1、model-settings.ps1、share-bank.mjs、refresh-boot-url.mjs、boot-browser.vbs、start-inspect-hidden.vbs、启动（托盘）.cmd、开/关开机自启四件套、回滚三件套、多账号使用说明.md 等 21 项——账号体系与功能变化的程序文件从此随升级送达。accounts.json / config.json 等运行期数据绝不覆盖。
+  - 用户脚本仍按 OCS-*.user.js 通配自动覆盖，改名不影响。
+
+- **文档同步**：README 结构表、docs/文件索引.md（分类计数与逐行清单）、校验与说明.md 哈希表（133 → 112 行）、manifest.json files（56 → 55 条）、多账号使用说明.md 改写为两账号版。
+
+- 验证：node --check（脚本 + server.mjs）通过；node scripts/verify-hashes.mjs --update 重算哈希表；node --test 跑 tests/ 6 个全绿。是否需重启：是（中继重启加载新 server.mjs；脚本由浏览器下次加载生效）。
+
+### v2.3.3
+
 
 **自查增强版**：自检不再只说「服务在跑、Key 已加载 → 能用」——它现在会亲自替中继试一次上游，DNS、TCP 443、HTTPS 三层逐段报，连不上时直接给出代理/DNS/时间的具体改法。
 

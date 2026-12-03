@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "note": "多账号配置。id 决定 profile 目录名（browser-profile-edge-<id>）；default 使用 browser-profile-edge。改完无需重启：浏览器脚本、托盘与监控面板每次都会重读本文件。cdpPort 留空＝不开调试端口（默认全关，仅需要取人脸二维码的账号才填）；disableSync:true 表示用 --disable-sync 启动该账号（断掉微软账号云同步，防止别的账号保存的密码被拉回来）；url 留空则依次回落 boot-url-<id>.local.txt → boot-url.local.txt → boot-url-<id>.txt → boot-url.txt → 学习通首页（真实课程 URL 只写 .local.txt，已被 gitignore）。windowPos 留空则按账号顺序自动错开。",
+  "version": 2,
+  "note": "发布版账号配置（v2.4.0 起固定两个账号，各对应一个独立 Edge 浏览器）。id 决定 profile 目录名（browser-profile-edge-<id>）；default 使用 browser-profile-edge。改完无需重启：浏览器脚本、托盘与监控面板每次都会重读本文件。cdpPort 留空＝不开调试端口（默认全关，仅需要取人脸二维码的账号才填）；disableSync:true 表示用 --disable-sync 启动该账号（断掉微软账号云同步，防止别的账号保存的密码被拉回来）；url 留空则依次回落 boot-url-<id>.local.txt → boot-url.local.txt → boot-url-<id>.txt → boot-url.txt → 学习通首页（真实课程 URL 只写 .local.txt，已被 gitignore）。windowPos 留空则按账号顺序自动错开。",
   "accounts": [
     {
       "id": "default",
@@ -21,26 +21,6 @@
       "cdpPort": 9223,
       "disableSync": true,
       "loadExtension": "ext/tampermonkey-5.5.1"
-    },
-    {
-      "id": "accC",
-      "label": "第三账号",
-      "url": "",
-      "windowSize": "1600,900",
-      "windowPos": "220,160",
-      "enabled": true,
-      "cdpPort": 9224,
-      "disableSync": true
-    },
-    {
-      "id": "accD",
-      "label": "第四账号",
-      "url": "",
-      "windowSize": "1600,900",
-      "windowPos": "300,220",
-      "enabled": true,
-      "cdpPort": 9225,
-      "disableSync": true
     }
   ]
 }

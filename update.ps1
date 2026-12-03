@@ -49,13 +49,19 @@ try {
     # 2) 覆盖程序文件（白名单，绝不碰 config.json / usage.log）
     Write-Host ''
     Write-Host '2. 覆盖程序文件' -ForegroundColor Cyan
+    # 白名单（v2.4.0 起与账号体系/功能变化同步维护）：程序文件全量覆盖；
+    # config.json / usage.log / accounts.json / answer-mode.json 等运行期数据绝不覆盖。
     $files = @('server.mjs', 'manifest.json', 'check.ps1', 'settings.ps1', 'uninstall.ps1',
-               'install.ps1', 'install-silent.ps1', 'README.md', '校验与说明.md', 'AGENTS.md',
-               'mailer.mjs', 'face.html', 'face.mjs',
-               '使用教程.md', '使用教程.pdf', '题库配置.txt', 'LICENSE', 'docs/CHANGELOG.md', 'docs/文件索引.md',
-               'start.cmd', 'start-hidden.vbs', 'watchdog.vbs',
+               'install.ps1', 'install-silent.ps1', 'README.md', '校验与说明.md',
+               'mailer.mjs', 'face.html', 'face.mjs', 'tray.ps1', 'open-browser-edge.ps1',
+               'ocs-autostart-companion.user.js', 'report-watch.mjs', 'auto-inspect.mjs', 'inspect-plan.json',
+               'jcdkz.ps1', 'model-settings.ps1', 'share-bank.mjs', 'refresh-boot-url.mjs', 'tray-fish.ico', 'config.example.json', 'update.ps1', 'monitor/monitor.mjs',
+               '使用教程.md', '使用教程.pdf', '题库配置.txt', 'LICENSE', 'docs/CHANGELOG.md', 'docs/文件索引.md', 'docs/故障速查-浏览器窗口起来后又消失.md', '多账号使用说明.md',
+               'start.cmd', 'start-hidden.vbs', 'watchdog.vbs', 'boot-browser.vbs', 'start-inspect-hidden.vbs',
                '安装.cmd', '静默安装.cmd', '自检.cmd', '调整设置.cmd', '卸载.cmd',
-               '启动（可见窗口）.cmd', '启动（手动）.cmd')
+               '启动（可见窗口）.cmd', '启动（手动）.cmd', '启动（托盘）.cmd',
+               '开启开机自启.cmd', '开启开机自启.ps1', '关闭开机自启.cmd', '关闭开机自启.ps1',
+               '切换版本（回滚与恢复）.ps1', '回滚（撤销答题模型功能）.cmd', '恢复答题模型功能.cmd')
     $n = 0
       $skipped = @()
       $fatal = $false

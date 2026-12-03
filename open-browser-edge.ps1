@@ -44,7 +44,7 @@ $profileName = if ($Account -and $Account -ne 'default') { 'browser-profile-edge
 $profileDir = Join-Path $here $profileName
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
 # 匹配命令行里的 profile 路径必须带边界：否则 browser-profile-edge 会前缀命中
-# browser-profile-edge-accB / -accC / -accD，-KillProfile 就会把其它账号的浏览器一起关掉。
+# browser-profile-edge-<id>（default 用 browser-profile-edge），-KillProfile 只会关掉目标账号的浏览器。
 $profileRe = [regex]::Escape($profileDir) + '(?=["\\\s]|$)'
 
 # ---------- URL 优先级：-Url > 位置参数 > accounts.json.url > boot-url-<账号>.local.txt > boot-url.local.txt > boot-url-<账号>.txt > boot-url.txt > 默认首页 ----------

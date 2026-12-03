@@ -32,7 +32,8 @@
 | `mailer.mjs` | 零依赖 SMTP 发信（Node 原生 `net`/`tls`）：给「QQ 邮箱」渠道发内嵌二维码的邮件；凭证只从 DPAPI 或环境变量读，代码里没有任何账号 |
 | `config.json` | 配置：`apiKey` / `port` / `answerModel` / 计价 |
 | `node/node.exe` | 官方 Node.js v24 运行时（OpenJS Foundation 数字签名） |
-| `OCS-5.6.3-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.6.3，MIT，作者 enncy） |
+| `OCS-5.8.0-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.8.0，对齐官方基线，MIT，作者 enncy） |
+| `accounts.json` | 两账号配置（default 第一账号主 + accB 第二账号，各对应一个独立 Edge 浏览器；v2.4.0 起固定两账号） |
 | `ocs-autostart-companion.user.js` | 答题模型浮窗（篡改猴伴生脚本，可选增强）：右下角切省/自动/准三档与供应商，需中继 2.2.0+ |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
 | `watchdog.vbs` | 每 10 分钟健康检查，挂了自动拉起 |
@@ -52,8 +53,6 @@
 | `docs/CHANGELOG.md` | 更新记录（v1.3.0 起，最新在前），从本文件拆出 |
 | `docs/教程-定时发布自动化.md` | 定时发布流水线的搭建教程与踩坑复盘（14 章，面向接手的人） |
 | `docs/故障速查-启动URL串号.md` | 故障速查：扫码登录成功却被踢回登录页（脱敏版，含 `refresh-boot-url.mjs` 用法） |
-| `docs/维护记录-2026-11-26.md` | 当日维护记录：accD 12.2 测验取证（本次不修）、四浏览器脚本同步、fallback 发件槽结论 |
-| `mobile-monitor/` | 手机监控方案（**纯文档，未实现**）：`README.md` 已定决策与已知事实、`PLAN.md` 背景、`EXECUTION.md` 执行手册（P0–P5、安全约束、测试与回滚） |
 | `scripts/` | 发布自动化：`nightly.ps1`（夜间包装器，忙则顺延）/ `publish.ps1`（生成 `release-pending/` 待批准包）/ `approve-publish.ps1`（人工批准后 commit + SSH push + 轮询 tag）/ `register-task.ps1`（注册 23:00 计划任务）；`gate-rules.json` 门禁规则（**唯一来源**）、`privacy-gate.mjs` 匹配器（CI 与本机共用）、`check-version.mjs` 版本一致性；`notify.ps1` / `setup-mail.ps1` / `mail-cred.ps1` 通知通道（凭证在 DPAPI，不入库）；`setup-deploy-key.ps1` 生成 deploy key；`verify-hashes.mjs` 哈希表自检（`--all` 查漏收、`--update` 就地改写、`--json` 给 CI 与 PowerShell） |
 | `.github/workflows/release-gate.yml` | 云端发布闸门：隐私门禁 → 版本一致性 → 单测 → 打 tag / 建 Release |
 
@@ -80,7 +79,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 ## 许可
 
 - 本仓库自有代码（`server.mjs`、安装脚本、文档）：MIT，见 `LICENSE`；
-- 打包的 `OCS-5.6.3-鱼鱼版.user.js`（鱼鱼补丁版 5.6.3）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
+- 打包的 `OCS-5.8.0-鱼鱼版.user.js`（鱼鱼补丁版 5.8.0）：MIT，Copyright © 2022 enncy（https://github.com/ocsjs/ocsjs）；
 - 打包的 `node.exe`：MIT，OpenJS Foundation。
 
 ## 声明

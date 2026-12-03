@@ -101,7 +101,7 @@ function discoverProfiles() {
     }
   })
 }
-const SCRIPT_FALLBACK = path.join(PKG, 'OCS-5.6.3-鱼鱼版.user.js')
+const SCRIPT_FALLBACK = path.join(PKG, 'OCS-5.8.0-鱼鱼版.user.js')
 // 脚本文件可能在升级后改名（如 OCS-5.8.0-鱼鱼版.user.js）。每次采集都重新扫描 PKG 下的 OCS-*.user.js，
 // 取「版本号最高，其次 mtime 最新」的一个；扫不到再退回固定文件名。这样换版本号不需要改监控代码。
 function resolveScriptFile() {
@@ -120,7 +120,7 @@ function resolveScriptFile() {
   } catch {}
   if (best) return best
   const st = statSafe(SCRIPT_FALLBACK)
-  return { path: SCRIPT_FALLBACK, name: path.basename(SCRIPT_FALLBACK), score: 0, stat: st, version: '5.6.3' }
+  return { path: SCRIPT_FALLBACK, name: path.basename(SCRIPT_FALLBACK), score: 0, stat: st, version: '5.8.0' }
 }
 const STARTUP_DIR = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
 

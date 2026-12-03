@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name       				OCS 网课助手
-// @version    				5.6.3
+// @version    				5.8.0
 // @description				OCS(online-course-script) 网课助手，官网 https://docs.ocsjs.com ，专注于帮助大学生从网课中释放出来 让自己的时间把握在自己的手中，拥有人性化的操作页面，流畅的步骤提示，支持  【超星学习通】 【知到智慧树】 【职教云】 【智慧职教】 【中国大学MOOC】 【雨课堂】 等网课的学习，作业。具体的功能请查看脚本悬浮窗中的教程页面。
 // @author     				enncy
 // @license    				MIT
@@ -20733,17 +20733,20 @@ self.onmessage = function (e) {
   // 且元素自身盒子大于 10x10。
   // 版本探针：DOM 属性对页面与远程调试（CDP）都可见，用来确认「页面上跑着的确实是这一版脚本」，
   // 免得只能靠「存储里是新版」这种间接证据去猜。
-  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.6.3+g2"); } catch (e) {}
+  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.8.0+g1"); } catch (e) {}
   function isFacePopupShown(el) {
-    if (!el || el.nodeType !== 1) return false;
-    const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
-    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-      const cs = win.getComputedStyle(n);
-      if (!cs) continue;
-      if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return false;
-    }
-    const r = el.getBoundingClientRect();
-    return r.width > 10 && r.height > 10;
+    try {
+      if (!el || el.nodeType !== 1) return false;
+      const win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+      for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+        const cs = win.getComputedStyle(n);
+        if (!cs) continue;
+        if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity) === 0) return false;
+      }
+      if (typeof el.getBoundingClientRect !== "function") return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 10 && r.height > 10;
+    } catch (e) { return false; }
   }
   function isFaceMaskShown(el) {
     if (!isFacePopupShown(el)) {
@@ -27031,8 +27034,103 @@ const infos = GM_info;
     }
   }
 
-  setInterval(() => { sweep().catch(() => {}); sweepSorts().catch(() => {}); }, 8000);
-  setTimeout(() => { sweep().catch(() => {}); sweepSorts().catch(() => {}); }, 2500);
+  // ---------- 选择题兜底 v2（学习页内嵌测验 / 作业页都试） ----------
+  const choiceDone = new WeakSet();
+
+  const CHOICE_BOX_SEL = '.questionLi, .TiMu, .subject-item, .questionWrap, .question, [class*="subject"]';
+
+  function looksLikeChoiceBox(el) {
+    const t = (el && el.innerText) || '';
+    if (t.length < 8 || t.length > 4000) return false;
+    return /【\s*(单选题|多选题|判断题)/.test(t);
+  }
+
+  function choiceBoxes() {
+    const out = [];
+    document.querySelectorAll(CHOICE_BOX_SEL).forEach((el) => {
+      if (!vis(el) || !looksLikeChoiceBox(el)) return;
+      // 取最内层（避免父子重复）
+      if (out.some((b) => b.contains(el))) return;
+      for (let i = out.length - 1; i >= 0; i--) if (el.contains(out[i])) out.splice(i, 1);
+      out.push(el);
+    });
+    return out;
+  }
+
+  function choiceOptions(box) {
+    const out = [];
+    Array.from(box.querySelectorAll('li, label, .option, [class*="option"], [class*="answer"]')).forEach((el) => {
+      if (!vis(el)) return;
+      const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!t || t.length > 200) return;
+      if (!(/^[A-H][.、．)）\s]/.test(t) || /^(对|错|正确|错误)$/.test(t))) return;
+      if (out.some((x) => x.el === el || x.text === t)) return;
+      out.push({ el, text: t });
+    });
+    return out.sort((a, b) => a.text.localeCompare(b.text));
+  }
+
+  function isChosen(el) {
+    try {
+      const cls = String(el.className || '');
+      if (/check|selected|active|cur|right/i.test(cls)) return true;
+      if (el.querySelector && el.querySelector('input:checked')) return true;
+      if (el.getAttribute && (el.getAttribute('aria-checked') === 'true')) return true;
+    } catch {}
+    return false;
+  }
+
+  function clickOption(box, idx) {
+    const opts = choiceOptions(box);
+    const target = opts[idx];
+    if (!target) return false;
+    try {
+      if (isChosen(target.el)) return true;
+      const inp = target.el.querySelector && target.el.querySelector('input');
+      if (inp) inp.click(); else target.el.click();
+      return true;
+    } catch { return false; }
+  }
+
+  async function sweepChoices() {
+    for (const box of choiceBoxes()) {
+      if (choiceDone.has(box)) continue;
+      const opts = choiceOptions(box);
+      if (opts.length < 2) continue;
+      const head = String(box.innerText || '');
+      const isMulti = /【\s*多选题/.test(head) || (box.querySelector('input[type=checkbox]') != null);
+      const isJudge = !isMulti && /【\s*判断题/.test(head);
+      const type = isMulti ? 'multiple' : isJudge ? 'judgement' : 'single';
+      const title = titleOf(box).replace(/^[A-H][.、．)）]\s*/g, '');
+      if (!title || title.length < 4) continue;
+      choiceDone.add(box);
+      try {
+        const ans = String(await ask(title, 0, type, opts.map((o) => o.text).join('\n')) || '').trim();
+        if (!ans) { (window.yyLog || console.log)('[yy] 选择题无答案：' + title.slice(0, 30)); continue; }
+        if (isMulti) {
+          const letters = (ans.match(/[A-H]/g) || []).filter((c, i, a) => a.indexOf(c) === i);
+          letters.forEach((L) => clickOption(box, L.charCodeAt(0) - 65));
+        } else if (isJudge) {
+          const wantTrue = /^(对|正确|是|√|T|true)$/i.test(ans);
+          const idx = opts.findIndex((o) => (/^(对|正确)$/.test(o.text) ? wantTrue : !wantTrue));
+          if (idx >= 0) clickOption(box, idx);
+        } else {
+          const L = (ans.match(/[A-H]/) || [])[0];
+          if (L) clickOption(box, L.charCodeAt(0) - 65);
+          else {
+            const idx = opts.findIndex((o) => o.text.includes(ans) || ans.includes(o.text.slice(2).trim()));
+            if (idx >= 0) clickOption(box, idx);
+          }
+        }
+        (window.yyLog || console.log)('[yy] 选择题已填：' + title.slice(0, 30) + ' -> ' + ans);
+      } catch {}
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  setInterval(() => { sweep().catch(() => {}); sweepSorts().catch(() => {}); sweepChoices().catch(() => {}); }, 8000);
+  setTimeout(() => { sweep().catch(() => {}); sweepSorts().catch(() => {}); sweepChoices().catch(() => {}); }, 3500);
+
 })();
 /* ================= 兜底扫尾结束 ================= */
 
@@ -27863,3 +27961,32 @@ const infos = GM_info;
   log("已启用（空闲判定 " + (IDLE_MS / 1000) + "s）");
 })();
 
+
+/* ================= 鱼鱼页面事件上报 ================= */
+(() => {
+  if (window.__yyPageLog) return;
+  window.__yyPageLog = true;
+  const RELAY = 'http://127.0.0.1:8787/api/page-log';
+  const buf = [];
+  const push = (msg) => {
+    try { console.log('[yy] ' + msg) } catch {}
+    buf.push({ msg: String(msg).slice(0, 400), url: location.href.slice(0, 120) });
+    if (buf.length > 60) buf.shift();
+  };
+  window.yyLog = push;
+  const flush = () => {
+    if (!buf.length) return;
+    const items = buf.splice(0, buf.length);
+    try {
+      if (typeof GM_xmlhttpRequest === 'function') {
+        GM_xmlhttpRequest({ method: 'POST', url: RELAY, headers: { 'content-type': 'application/json' }, data: JSON.stringify({ items }), timeout: 8000 });
+        return;
+      }
+    } catch {}
+    try { fetch(RELAY, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ items }), keepalive: true }) } catch {}
+  };
+  setInterval(flush, 5000);
+  window.addEventListener('beforeunload', flush);
+  push('脚本启动 v5.5.0 @ ' + location.pathname);
+})();
+/* ================= 页面事件上报结束 ================= */

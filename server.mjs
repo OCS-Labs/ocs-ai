@@ -20,11 +20,13 @@ import { startReportWatch, readWatchState } from './report-watch.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CONFIG_FILE = path.join(here, 'config.json')
 const USAGE_FILE = path.join(here, 'usage.log')
+// 鱼鱼页面事件上报：脚本每 5s / 关页前 flush，上限 300 条，只在本机端口暴露
+const PAGE_LOG = []
 
 // 用户脚本可能随升级改名（例如 OCS-5.8.0-鱼鱼版.user.js）。
 // 每次请求都重新扫描包目录下的 OCS-*.user.js，取「版本号最高，其次 mtime 最新」的一个；
 // 一个都扫不到时退回历史固定文件名，保证旧用法不炸。
-const USERSCRIPT_FALLBACK = 'OCS-5.6.3-鱼鱼版.user.js'
+const USERSCRIPT_FALLBACK = 'OCS-5.8.0-鱼鱼版.user.js'
 function resolveUserscript() {
   const cands = []
   try {
@@ -44,7 +46,7 @@ function resolveUserscript() {
   try {
     const full = path.join(here, USERSCRIPT_FALLBACK)
     const st = fs.statSync(full)
-    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.6.3', ver: 5006003 }
+    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.8.0', ver: 5008000 }
   } catch { return null }
 }
 
@@ -2347,6 +2349,31 @@ async function handle(req, res) {
   // 运行指标：给「打开开关前后对比」用的只读快照，只在本机监听端口上暴露
   if (url.pathname === '/metrics') {
     return json(res, 200, metricsSnapshot(), req)
+  }
+
+  if (url.pathname === '/api/page-log' && method === 'POST') {
+    let raw = ''
+    req.on('data', (c) => { raw += c })
+    req.on('end', () => {
+      try {
+        const b = JSON.parse(raw || '{}')
+        const msgs = Array.isArray(b.items) ? b.items : (b.msg ? [b] : [])
+        for (const m of msgs) {
+          const msg = String((m && (m.msg || m.message)) || '').slice(0, 500)
+          if (!msg) continue
+          PAGE_LOG.push({ at: new Date().toISOString(), url: String((m && m.url) || '').slice(0, 120), msg })
+        }
+        while (PAGE_LOG.length > 300) PAGE_LOG.shift()
+        return json(res, 200, { ok: true, count: PAGE_LOG.length }, req)
+      } catch (e) {
+        return json(res, 400, { ok: false, error: e.message }, req)
+      }
+    })
+    return
+  }
+
+  if (url.pathname === '/api/page-log') {
+    return json(res, 200, { ok: true, items: PAGE_LOG.slice(-120) }, req)
   }
 
   // 观看进度上报探针：report-watch.mjs 的最近状态

@@ -10,9 +10,7 @@
     "at": [],
     "accounts": [
       "default",
-      "accB",
-      "accC",
-      "accD"
+      "accB"
     ],
     "verifySec": 60,
     "retry": 1

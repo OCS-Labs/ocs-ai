@@ -2,7 +2,7 @@
 /**
  * refresh-boot-url.mjs -- 从已登录的账号浏览器里自动抓当前课程任务点地址，写回 boot-url-<账号>.local.txt
  *
- * 用法: node refresh-boot-url.mjs <账号id>        # 例如 default / accB / accC / accD
+ * 用法: node refresh-boot-url.mjs <账号id>        # 例如 default / accB（发布版固定两账号）
  *       node refresh-boot-url.mjs <账号id> --print
  *
  * 为什么需要它：学习通课程地址里的 cpi / enc 是跟「当前登录会话 + 账号」绑定的，

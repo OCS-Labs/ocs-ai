@@ -1,6 +1,6 @@
 {
   "name": "OCS-AI答题包",
-  "version": "2.3.3",
+  "version": "2.4.0",
   "kind": "local-openai-compatible-answerer",
   "description": "本地 AI 答题中继：网课脚本的「自定义题库」指向它，题目转给 DeepSeek 取答案。",
   "platform": "windows-x64",
@@ -57,7 +57,7 @@
   },
   "files": {
     "LICENSE": "",
-    "OCS-5.6.3-鱼鱼版.user.js": "篡改猴用户脚本本体",
+    "OCS-5.8.0-鱼鱼版.user.js": "篡改猴用户脚本本体",
     "README.md": "说明",
     "check.ps1": "自检",
     "docs/CHANGELOG.md": "更新记录（从 README 拆出）",
@@ -98,7 +98,6 @@
     "自检.cmd": "",
     "调整设置.cmd": "",
     "静默安装.cmd": "",
-    "题库配置（fetch备用）.txt": "",
     "题库配置.txt": "",
     "config.json": "运行时生成（含 Key，不打包）",
     "cache.json": "运行时生成（题库缓存，不打包）",
@@ -116,7 +115,7 @@
   "browserSetup": {
     "requiresUserscriptManager": "Tampermonkey（篡改猴）",
     "requiresDeveloperMode": true,
-    "userscriptToInstall": "OCS-5.6.3-鱼鱼版.user.js",
+    "userscriptToInstall": "OCS-5.8.0-鱼鱼版.user.js",
     "questionBankJsonFile": "题库配置.txt"
   }
 }
