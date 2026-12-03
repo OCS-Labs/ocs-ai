@@ -30,6 +30,8 @@
 
 - **文档同步**：README 结构表、docs/文件索引.md（分类计数与逐行清单）、校验与说明.md 哈希表（133 → 112 行）、manifest.json files（56 → 55 条）、多账号使用说明.md 改写为两账号版。
 
+- **教程补充（使用教程.md + PDF 重建）**：「想接别的模型」节补 hardModel / vision 两个可选字段说明与 /settings 网页入口；第七节新增「自动档怎么分级、准度怎么调」小节（difficulty 段全字段表）与「手动改 config.json」小节；顺手把脚本名引用 5.5.2 → 5.8.0（两处）。
+
 - 验证：node --check（脚本 + server.mjs）通过；node scripts/verify-hashes.mjs --update 重算哈希表；node --test 跑 tests/ 6 个全绿。是否需重启：是（中继重启加载新 server.mjs；脚本由浏览器下次加载生效）。
 
 ### v2.3.3
