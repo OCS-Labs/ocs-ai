@@ -2704,8 +2704,16 @@ render();
         if (/timeout|aborted/i.test(m)) return '超时：网络不通或对方太慢（公司网/校园网常见）'
         if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return '域名解析失败：检查 baseUrl 拼写'
         if (/ECONNREFUSED/i.test(m)) return '连不上：地址或端口不对（本机服务没启动？）'
+        if (/ECONNRESET|connection reset/i.test(m)) return '连接被重置：旧连接失效或网络抖动，重开中继或换个网络再试'
         if (/fetch failed|ENETUNREACH|ETIMEDOUT|getaddrinfo/i.test(m)) return '连不上：地址写错、域名不通，或被公司网/校园网拦了'
         return ''
+      }
+      // undici 的 message 永远是「fetch failed」，真因在 cause 里；不取出来，失败就只剩一句兜底文案
+      const causeOf = (e) => {
+        const c = e && e.cause
+        if (!c) return ''
+        const parts = [c.code, c.errno, c.syscall, c.host].filter((x) => x !== undefined && x !== null && x !== '')
+        return parts.length ? parts.join(' ') : String(c.message || '').slice(0, 80)
       }
       try {
         const p = JSON.parse(raw || '{}')
@@ -2718,20 +2726,35 @@ render();
         const target = chatUrlOf(baseUrl)
         const t0 = Date.now()
         let up, body = {}, text = ''
+        const sendOnce = () => fetch(new URL(target), {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: '只回复两个字：可用' }], max_tokens: 256 }),
+          signal: AbortSignal.timeout(20000),
+        })
         try {
-          up = await fetch(new URL(target), {
-            method: 'POST',
-            headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: '只回复两个字：可用' }], max_tokens: 256 }),
-            signal: AbortSignal.timeout(20000),
-          })
+          up = await sendOnce()
           text = await up.text()
           try { body = JSON.parse(text) } catch { body = {} }
         } catch (e) {
-          return json(res, 200, {
-            ok: false, url: target, model, ms: Date.now() - t0,
-            error: String(e.message).slice(0, 160), hint: hintOf(0, e.message),
-          }, req)
+          // 失败也落盘：时间戳 + 真因，下次反馈官方时不用再靠猜
+          const cause1 = causeOf(e)
+          log('settings/test FAIL #1: ' + target + ' model=' + model + ' ' + (Date.now() - t0) + 'ms ' + (cause1 ? String(e.message).slice(0, 160) + '（' + cause1 + '）' : String(e.message).slice(0, 160)))
+          // 瞬时网络抖动很常见：重试一次再下结论（重试结果同样落盘）
+          try {
+            up = await sendOnce()
+            text = await up.text()
+            try { body = JSON.parse(text) } catch { body = {} }
+          } catch (e2) {
+            const cause2 = causeOf(e2)
+            const msg2 = String(e2.message).slice(0, 160)
+            log('settings/test FAIL #2: ' + target + ' model=' + model + ' ' + (Date.now() - t0) + 'ms ' + (cause2 ? msg2 + '（' + cause2 + '）' : msg2))
+            return json(res, 200, {
+              ok: false, url: target, model, ms: Date.now() - t0,
+              error: cause2 ? msg2 + '（' + cause2 + '）' : msg2, hint: hintOf(0, (cause2 || '') + ' ' + String(e2.message)),
+            }, req)
+          }
+          log('settings/test ok on retry: ' + model + ' ' + (Date.now() - t0) + 'ms')
         }
         const ms = Date.now() - t0
         const msg0 = (body && body.choices && body.choices[0] && body.choices[0].message) || {}

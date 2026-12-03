@@ -1,6 +1,6 @@
 {
   "name": "OCS-AI答题包",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "kind": "local-openai-compatible-answerer",
   "description": "本地 AI 答题中继：网课脚本的「自定义题库」指向它，题目转给 DeepSeek 取答案。",
   "platform": "windows-x64",

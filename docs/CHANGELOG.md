@@ -4,7 +4,18 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.3.1（当前）
+### v2.3.2（当前）
+
+**修复版**：「测试连接」失败不再只显示一句 `fetch failed`——真因（`ECONNRESET` / `ENOTFOUND` / `UND_ERR_CONNECT_TIMEOUT` …）落进提示与 `usage.log`，并且瞬时抖动会自动重试一次。
+
+- **修复：「模型设置」测试连接失败信息丢失（`server.mjs` `/settings/test`）**
+  - 现象：上游网络一抖，窗口里只剩「❌ 没通 181ms … 原因: fetch failed … 连不上：地址写错、域名不通，或被公司网/校园网拦了」，既看不出是 DNS、TCP 还是 TLS 挂了，也没有任何日志可查——向官方反馈这类问题时拿不出时间戳和错误码。
+  - 根因：undici 的 `TypeError` 的 `message` 恒为`fetch failed`，真实原因在 `e.cause`（`code` / `errno` / `syscall` / `host`）；原代码只取 `String(e.message)`、失败分支又不写日志，两头都把信息丢了。
+  - 做法：① 新增 `causeOf(e)` 提取 `cause` 字段，失败文案带上真因（如 `fetch failed（ECONNRESET）`），`hintOf` 增加 `ECONNRESET` 分支（旧连接失效/网络抖动 → 重开中继或换网络）；② fetch 失败即写 `usage.log`（`settings/test FAIL #1: 地址 模型 耗时 真因`，重试结果 `#2` / `ok on retry` 一并落盘）；③ 网络层失败自动重试一次再下结论（瞬时抖动自愈，不用人反复点「测试连接」）。
+  - 验证：`node --check` 通过；在沙箱副本上把 `baseUrl` 指向不可达地址实测——窗口显示带 `ECONNREFUSED` 真因的提示，`usage.log` 出现 `settings/test FAIL #1`，第二次失败带 `#2`；指向正常上游时行为不变（成功路径与 401/404/429 文案未动）。
+  - 是否需重启：是（中继重启才加载新代码；已保存的配置不受影响）。
+
+### v2.3.1
 
 **修复版**：装不上时不再甩一句 .NET 原始异常——先自动清掉 `config.json` 的只读属性，真没权限就单独一个退出码 + 中文三步指引，并且不再误报「服务已启动」、不再弹那个让人误以为服务崩了的黑窗口。
 
