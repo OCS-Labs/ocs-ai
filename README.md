@@ -75,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 更新记录
 
-完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；当前版本 v2.2.0 的改动就在该文件开头。
+完整更新记录已拆到 [`docs/CHANGELOG.md`](docs/CHANGELOG.md)（v1.3.0 起，最新在前）；最新一版的改动就在该文件开头（标着「（当前）」的那一段，版本号与 `manifest.json` 一致）。
 
 ## 许可
 

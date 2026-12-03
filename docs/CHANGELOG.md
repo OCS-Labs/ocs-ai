@@ -4,7 +4,19 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.3.2（当前）
+### v2.3.3（当前）
+
+**自查增强版**：自检不再只说「服务在跑、Key 已加载 → 能用」——它现在会亲自替中继试一次上游，DNS、TCP 443、HTTPS 三层逐段报，连不上时直接给出代理/DNS/时间的具体改法。
+
+- **新增：自检增加「上游连通性」（`check.ps1` 第 3 步）**
+  - 现象：中继在跑、Key 已加载、`/health` 正常，自检结论是「能用」；可实际点「测试连接」只回一句 `fetch failed`，OCS 面板里 AI 那一路永远是「答案：无」。上游根本连不上，自检却没有任何一项在测它。
+  - 根因：老版第 3 步只 `GET /health`——那只是问中继「你自己觉得怎么样」，它不回「我能不能出去」。真正的断点在传输层（DNS 污染 / 443 被拦 / 代理没生效 / 系统时间偏差导致 TLS 失败），全在这层之外。
+  - 做法：① 从 `/health` 取 `upstream`（baseUrl）与 `model`，先做 DNS 解析（列出 A 记录，失败提示换 223.5.5.5 / 119.29.29.29 并查 hosts）；② 裸 TCP 连 443 计时，区分「网络层就断了」与「网络通但应用层失败」；③ 用包内 `node\node.exe` 跑一段内置探针请求 `<baseUrl>/v1/models`——**必须用 Node 而不是 `Invoke-WebRequest`**，因为本机 PowerShell 5.1 的 Schannel 在受限令牌下会对所有 HTTPS 报 `SEC_E_NO_CREDENTIALS`，那是假阴性，而 Node 与中继是同一条网络栈、结论可直接对照；探针判 2xx=通、401/403=域名与 TLS 全通只是 Key 不认、404=baseUrl 多写了 `/v1`；④ 顺带拿响应 `Date` 头比对本地时间，偏差 >5 分钟就告警（这是 `fetch failed` 最隐蔽的一种成因）；⑤ 仅在探针彻底失败（status 0）时才做对照取证——连百度 443 看是不是整机没网、读 HKCU 的 `ProxyEnable`/`ProxyServer` 与环境变量 `HTTPS_PROXY`，若系统配了代理而 Node 没走，给出 `set NODE_USE_ENV_PROXY=1` + `set HTTPS_PROXY=…` 的修法（Node 内置 fetch 默认不读系统代理，浏览器能上网 ≠ Node 能出去）。
+  - 顺带修掉两处假阴性/假阳性：**第 4 步**「最近 30 分钟没有来自浏览器的答题请求」原来只匹配日志里的 `answer `，而通用模式 `/v1/chat/completions` 落的是 ` chat ` 行，于是明明在答题也报「没请求」——现在优先读 `/debug/last?all=1`（服务内存里最多 200 条，不受 `usage.log` 滚出影响），退回日志时两类行都统计，并排除自检自己发的那道「1 字节等于多少位？」；**第 5 步** `-Test` 失败时把服务端带回的 `error` 一并打印，不再只剩一句异常消息。
+  - 验证：`[Parser]::ParseFile` 无错误；本机中继在跑时第 3 步全绿（DNS 4 条 A 记录、443 47–112ms、Node 探针 200 277–859ms），把中继停掉则第 3 步 Fail「服务没响应」、第 4 步正确退回 `usage.log`；用 `sk-bad-key-for-test` 的副本实测落到「上游可达，但拒绝了这个 Key」的 401 分支而非「连不上」；`-Test` 实跑返回 `B`。
+  - 是否需重启：否（只改自检脚本）。但**改了受控文件，需按 `校验与说明.md` 重算哈希并重出包**。
+
+### v2.3.2
 
 **修复版**：「测试连接」失败不再只显示一句 `fetch failed`——真因（`ECONNRESET` / `ENOTFOUND` / `UND_ERR_CONNECT_TIMEOUT` …）落进提示与 `usage.log`，并且瞬时抖动会自动重试一次。
 
