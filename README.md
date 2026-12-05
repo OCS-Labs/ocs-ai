@@ -9,7 +9,7 @@
 
 > **⚠️ 安全警告：不要把真实课程链接与凭据提交进仓库**
 >
-> 本仓库当前是 **private**（私有）。但只要有人 fork 或改成 public，以下内容一旦提交，就会**永久留在 git 历史里**——改文件删掉不算数，必须重写历史才能真正抹掉。
+> 本仓库当前是 **public**（公开，人人可见）。以下内容一旦提交，就会**永久留在 git 历史里**——改文件删掉不算数，必须重写历史才能真正抹掉。
 >
 > | 危险内容 | 藏在哪 |
 > |---|---|
@@ -32,7 +32,7 @@
 | `mailer.mjs` | 零依赖 SMTP 发信（Node 原生 `net`/`tls`）：给「QQ 邮箱」渠道发内嵌二维码的邮件；凭证只从 DPAPI 或环境变量读，代码里没有任何账号 |
 | `config.json` | 配置：`apiKey` / `port` / `answerModel` / 计价 |
 | `node/node.exe` | 官方 Node.js v24 运行时（OpenJS Foundation 数字签名） |
-| `OCS-5.8.0-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.8.0，对齐官方基线，MIT，作者 enncy） |
+| `OCS-5.8.0-鱼鱼版.user.js` | 网课脚本（鱼鱼补丁版 5.8.0，对齐官方基线，MIT，作者 enncy；v2.4.1 起合入 7 项缺陷修复） |
 | `accounts.json` | 两账号配置（default 第一账号主 + accB 第二账号，各对应一个独立 Edge 浏览器；v2.4.0 起固定两账号） |
 | `ocs-autostart-companion.user.js` | 答题模型浮窗（篡改猴伴生脚本，可选增强）：右下角切省/自动/准三档与供应商，需中继 2.2.0+ |
 | `题库配置.txt` | 粘到脚本「题库配置」里的 JSON |
@@ -60,7 +60,7 @@
 
 ## 安装
 
-> 源码托管在 GitHub：<https://github.com/OCS-Labs/ocs-ai>（**private 私有仓库**）。仓库内的 `boot-url.txt` / `boot-url-accB.txt` 是**打码后的示例地址**；你自己的课程页 URL 请写进同目录的 `boot-url.local.txt`（主账号）/ `boot-url-accB.local.txt`（第二账号），启动器会优先读它，这两个文件已被 `.gitignore` 忽略——**不需要、也不要改入库的 `.txt`**。
+> 源码托管在 GitHub：<https://github.com/OCS-Labs/ocs-ai>（**public 公开仓库**）。仓库内的 `boot-url.txt` / `boot-url-accB.txt` 是**打码后的示例地址**；你自己的课程页 URL 请写进同目录的 `boot-url.local.txt`（主账号）/ `boot-url-accB.local.txt`（第二账号），启动器会优先读它，这两个文件已被 `.gitignore` 忽略——**不需要、也不要改入库的 `.txt`**。
 
 见 `使用教程.pdf`，或让 AI 按本文件「安装」一节的命令执行。
 
@@ -84,4 +84,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-silent.ps1 -Key "s
 
 ## 声明
 
-自动化操作网课可能违反平台或学校的使用条款，**账号风险与成绩后果由使用者自负**；请勿用于考试、认证等场景。
+本仓库仅作技术分享，使用风险由使用者自行判断。自动化操作网课可能违反平台或学校的使用条款，**账号风险与成绩后果由使用者自负**；请勿用于考试、认证等场景。

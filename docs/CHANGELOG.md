@@ -4,7 +4,22 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.4.0（当前）
+### v2.4.1（当前）
+
+**公测补丁版**：本地用户脚本 5.8.0 修复 7 项已知缺陷（D-01/D-02/D-03 + S-01~S-04），供浏览者验证。仓库可见性转 public。
+
+- **用户脚本修复（OCS-5.8.0-鱼鱼版.user.js）**
+  - D-01 视频死链误判：错误弹层判定改为可见性 + `media.error` 硬判据，`clearInterval` 先清再 resolve；
+  - D-02 完成率熔断：单次任务 `finish` 失败数超阈值（`MIN_RATE=60`）即抛错停机，不再整批标记完成；
+  - D-03 章节测试守卫：识别「(1)(2)…」多小问组合题，命中即停机，不提交错答；
+  - S-01 成功归零：`onended` 分支补 `setTab("reload-count", 0)`（6 处）；
+  - S-02 观看进度校验：else 分支补 `watchedEnough` 90% 校验（3 处）；
+  - S-03 reload 去重：加 `reloadScheduled` 标志防重复 reload（3 处）；
+  - S-04 三平台组合题守卫：xnkWork / hikeWork / hikeHomework 三入口统一守卫（4 处）。
+- **声明与可见性**：README 顶部警告区补充「本仓库仅作技术分享，使用风险由使用者自行判断」；仓库转 public。
+- 验证：`node --check` 通过；`node scripts/verify-hashes.mjs --update` 重算哈希表。
+
+### v2.4.0
 
 **对齐官方基线版**：本地用户脚本 5.6.3 对齐官方包 5.8.0（补齐官方功能、规范化），中继补官方 /api/page-log 端点；账号体系缩减为两账号（default + accB，各对应一个独立 Edge 浏览器）；包体裁剪 21 个无引用文件（134 → 113）。
 

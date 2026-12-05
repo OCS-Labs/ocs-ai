@@ -12771,6 +12771,19 @@ ${content}</tr>
     }
     return str;
   }
+  function assertNotCombinedQuestion(titles) {
+    const items = (titles || []).filter(Boolean);
+    if (items.length <= 1)
+      return;
+    let marked = 0;
+    for (const t2 of items) {
+      const text = extractTextWithImages(t2).text.trim();
+      if (/[(（【]\s*[1-9]\s*[)）】]/.test(text) || /^\s*[1-9]\s*[、.．]/.test(text))
+        marked++;
+    }
+    if (marked > 1)
+      throw new Error("检测到组合题（一材料多小问），已停止作答，请人工处理该题型。");
+  }
   let answererWrapperUnsetMessage;
   const answerWrapperEmptyWarning = lib.cors.defineTopFunction((duration) => {
     const setting = lib.h("button", { className: "base-style-button-secondary" }, "通用-全局设置");
@@ -14995,6 +15008,7 @@ ${content}</tr>
     },
     loading_msg: void 0
   };
+  let reloadScheduled = false;
   const remote_not_required_pages = [
     "fusioncourseh5.zhihuishu.com",
     "studywisdomh5.zhihuishu.com",
@@ -16480,11 +16494,26 @@ ${content}</tr>
               await lib.$store.setTab("reload-count", (reload_count != null ? reload_count : 0) + 1);
               lib.$message.error(msg);
               $console.log(msg);
-              setTimeout(() => {
-                location.reload();
-              }, 3e3);
+              if (!reloadScheduled) {
+                reloadScheduled = true;
+                setTimeout(() => {
+                  location.reload();
+                }, 3e3);
+              }
             } else {
               const msg = "视频加载失败，即将跳过。";
+              const media = state$5.study.currentMedia;
+              const watchedEnough = media && typeof media.currentTime === "number" && typeof media.duration === "number" && media.duration > 0 && media.currentTime / media.duration >= 0.9;
+              if (!watchedEnough) {
+                const skipMsg = "视频未达到 90% 观看时长，已停止跳过，请检查视频加载情况。";
+                $console.error(skipMsg);
+                lib.$message.error({ content: skipMsg, duration: 0 });
+                CommonProject.scripts.settings.methods.notificationBySetting(skipMsg, {
+                  duration: 0,
+                  extraTitle: "知道智慧树学习脚本"
+                });
+                return;
+              }
               lib.$message.error(msg);
               $console.log(msg);
               next2();
@@ -16558,6 +16587,7 @@ ${content}</tr>
             video.onended = async () => {
               if (!(video == null ? void 0 : video.isConnected))
                 return;
+              await lib.$store.setTab("reload-count", 0);
               lib.$message.info("即将自动跳转下一节");
               $console.info("即将自动跳转下一节");
               clearInterval(videoCheckInterval);
@@ -16655,11 +16685,26 @@ ${content}</tr>
               await lib.$store.setTab("reload-count", (reload_count != null ? reload_count : 0) + 1);
               lib.$message.error(msg);
               $console.log(msg);
-              setTimeout(() => {
-                location.reload();
-              }, 3e3);
+              if (!reloadScheduled) {
+                reloadScheduled = true;
+                setTimeout(() => {
+                  location.reload();
+                }, 3e3);
+              }
             } else {
               const msg = "视频加载失败，即将跳过。";
+              const media = state$5.study.currentMedia;
+              const watchedEnough = media && typeof media.currentTime === "number" && typeof media.duration === "number" && media.duration > 0 && media.currentTime / media.duration >= 0.9;
+              if (!watchedEnough) {
+                const skipMsg = "视频未达到 90% 观看时长，已停止跳过，请检查视频加载情况。";
+                $console.error(skipMsg);
+                lib.$message.error({ content: skipMsg, duration: 0 });
+                CommonProject.scripts.settings.methods.notificationBySetting(skipMsg, {
+                  duration: 0,
+                  extraTitle: "知道智慧树学习脚本"
+                });
+                return;
+              }
               lib.$message.error(msg);
               $console.log(msg);
               next2();
@@ -16732,6 +16777,7 @@ ${content}</tr>
             video.onended = async () => {
               if (!(video == null ? void 0 : video.isConnected))
                 return;
+              await lib.$store.setTab("reload-count", 0);
               lib.$message.info("即将自动跳转下一节");
               $console.info("即将自动跳转下一节");
               clearInterval(videoCheckInterval);
@@ -16821,11 +16867,26 @@ ${content}</tr>
               await lib.$store.setTab("reload-count", (reload_count != null ? reload_count : 0) + 1);
               lib.$message.error(msg);
               $console.log(msg);
-              setTimeout(() => {
-                location.reload();
-              }, 3e3);
+              if (!reloadScheduled) {
+                reloadScheduled = true;
+                setTimeout(() => {
+                  location.reload();
+                }, 3e3);
+              }
             } else {
               const msg = "视频加载失败，即将跳过。";
+              const media = state$5.study.currentMedia;
+              const watchedEnough = media && typeof media.currentTime === "number" && typeof media.duration === "number" && media.duration > 0 && media.currentTime / media.duration >= 0.9;
+              if (!watchedEnough) {
+                const skipMsg = "视频未达到 90% 观看时长，已停止跳过，请检查视频加载情况。";
+                $console.error(skipMsg);
+                lib.$message.error({ content: skipMsg, duration: 0 });
+                CommonProject.scripts.settings.methods.notificationBySetting(skipMsg, {
+                  duration: 0,
+                  extraTitle: "知道智慧树学习脚本"
+                });
+                return;
+              }
               lib.$message.error(msg);
               $console.log(msg);
               next2();
@@ -16908,6 +16969,7 @@ ${content}</tr>
               video.onended = async () => {
                 if (!(video == null ? void 0 : video.isConnected))
                   return;
+                await lib.$store.setTab("reload-count", 0);
                 lib.$message.info("即将自动跳转下一节");
                 clearInterval(videoCheckInterval);
                 await lib.$.sleep(3e3);
@@ -17308,7 +17370,10 @@ ${content}</tr>
       thread: thread != null ? thread : 1,
       answerSeparators: answerSeparators.split(",").map((s) => s.trim()),
       answerer: createCommonAnswerer({
-        titleTransform: (elements2) => titleTransform(elements2.title),
+        titleTransform: (elements2) => {
+          assertNotCombinedQuestion(elements2.title);
+          return titleTransform(elements2.title);
+        },
         answererWrappers,
         period
       }),
@@ -17727,7 +17792,10 @@ ${content}</tr>
       thread: thread != null ? thread : 1,
       answerSeparators: answerSeparators.split(",").map((s) => s.trim()),
       answerer: createCommonAnswerer({
-        titleTransform: (elements2) => titleTransform(elements2.title),
+        titleTransform: (elements2) => {
+          assertNotCombinedQuestion(elements2.title);
+          return titleTransform(elements2.title);
+        },
         answererWrappers,
         period
       }),
@@ -17822,7 +17890,10 @@ ${content}</tr>
       thread: thread != null ? thread : 1,
       answerSeparators: answerSeparators.split(",").map((s) => s.trim()),
       answerer: createCommonAnswerer({
-        titleTransform: (elements2) => titleTransform(elements2.title),
+        titleTransform: (elements2) => {
+          assertNotCombinedQuestion(elements2.title);
+          return titleTransform(elements2.title);
+        },
         optionsTransform: (elements2) => {
           var _a;
           return ((_a = elements2.options) != null ? _a : []).filter(Boolean).map((o) => extractTextWithImages(o).text.replace(/\s+/g, " ").trim()).join("\n");
@@ -20397,15 +20468,33 @@ self.onmessage = function (e) {
         loop();
       }
       return new Promise((resolve, reject) => {
+        let lastTime = -1;
         const reloadInterval = setInterval(() => {
-          const errorDiv = doc.querySelector(".vjs-modal-dialog-content");
-          if (["视频文件损坏", "网络错误导致视频下载中途失败", "视频因格式不支持", "网络的问题无法加载"].some(
-            (s) => errorDiv == null ? void 0 : errorDiv.innerText.includes(s)
-          )) {
-            $console.error("检测到视频加载失败，即将跳过视频。");
-            lib.$message.error("检测到视频加载失败，即将跳过视频。");
-            setTimeout(resolve, 3e3);
-          }
+          if (media.ended)
+            return;
+          const advanced = media.currentTime > lastTime;
+          lastTime = media.currentTime;
+          const errorBox = doc.querySelector(".vjs-modal-dialog");
+          if (!errorBox || errorBox.classList.contains("vjs-hidden"))
+            return;
+          const cs = doc.defaultView.getComputedStyle(errorBox);
+          if (cs.display === "none" || cs.visibility === "hidden")
+            return;
+          const errorDiv = errorBox.querySelector(".vjs-modal-dialog-content");
+          if (!errorDiv || !errorDiv.innerText.trim())
+            return;
+          if (advanced)
+            return;
+          if (!media.error && media.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE)
+            return;
+          if (!["视频文件损坏", "网络错误导致视频下载中途失败", "视频因格式不支持", "网络的问题无法加载"].some(
+            (s) => errorDiv.innerText.includes(s)
+          ))
+            return;
+          clearInterval(reloadInterval);
+          $console.error("检测到视频加载失败，即将跳过视频。");
+          lib.$message.error("检测到视频加载失败，即将跳过视频。");
+          setTimeout(resolve, 3e3);
         }, 3e3);
         const playFunction = async () => {
           if (hasFaceRecognition())
@@ -20504,7 +20593,10 @@ self.onmessage = function (e) {
         thread: thread != null ? thread : 1,
         answerSeparators: answerSeparators.split(",").map((s) => s.trim()),
         answerer: createCommonAnswerer({
-          titleTransform: (elements2, ctx) => chapterTestTaskQuestionTitleTransform(elements2.title),
+          titleTransform: (elements2, ctx) => {
+            assertNotCombinedQuestion(elements2.title);
+            return chapterTestTaskQuestionTitleTransform(elements2.title);
+          },
           optionsTransform: (elements2, ctx) => {
             var _a, _b;
             const typeInput = (_a = elements2.type) == null ? void 0 : _a[0];
@@ -20659,6 +20751,17 @@ self.onmessage = function (e) {
         type: upload,
         results,
         async callback(finishedRate, uploadable) {
+          const failed = results.filter((r) => !r.result.finish).length;
+          const MIN_RATE = 60;
+          if (finishedRate < MIN_RATE || failed > 0) {
+            const errMsg = `答题完成率 ${finishedRate.toFixed(2)}%，有 ${failed} 题未完成，已停止提交与跳转，请人工检查。`;
+            $console.error(errMsg);
+            lib.$message.error({ content: errMsg, duration: 0 });
+            CommonProject.scripts.settings.methods.notificationBySetting(
+              `完成率 ${finishedRate.toFixed(2)}%，已熔断`, { duration: 0, extraTitle: "超星学习通学习脚本" }
+            );
+            throw new Error("finishedRate below threshold");
+          }
           const msg2 = `完成率 ${finishedRate.toFixed(2)}% :  ${uploadable ? "3秒后将自动提交" : "3秒后将自动保存"} `;
           $console.info(msg2);
           lib.$message.success({ content: msg2, duration: 3 });
