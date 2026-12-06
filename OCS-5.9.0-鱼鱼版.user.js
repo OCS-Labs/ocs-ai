@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name       				OCS 网课助手
-// @version    				5.8.0
+// @version    				5.9.0
 // @description				OCS(online-course-script) 网课助手，官网 https://docs.ocsjs.com ，专注于帮助大学生从网课中释放出来 让自己的时间把握在自己的手中，拥有人性化的操作页面，流畅的步骤提示，支持  【超星学习通】 【知到智慧树】 【职教云】 【智慧职教】 【中国大学MOOC】 【雨课堂】 等网课的学习，作业。具体的功能请查看脚本悬浮窗中的教程页面。
 // @author     				enncy
 // @license    				MIT
@@ -20836,7 +20836,7 @@ self.onmessage = function (e) {
   // 且元素自身盒子大于 10x10。
   // 版本探针：DOM 属性对页面与远程调试（CDP）都可见，用来确认「页面上跑着的确实是这一版脚本」，
   // 免得只能靠「存储里是新版」这种间接证据去猜。
-  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.8.0+g1"); } catch (e) {}
+  try { document.documentElement.setAttribute("data-ocs-face-patch", "5.9.0+g1"); } catch (e) {}
   function isFacePopupShown(el) {
     try {
       if (!el || el.nodeType !== 1) return false;

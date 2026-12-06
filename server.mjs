@@ -23,10 +23,10 @@ const USAGE_FILE = path.join(here, 'usage.log')
 // 鱼鱼页面事件上报：脚本每 5s / 关页前 flush，上限 300 条，只在本机端口暴露
 const PAGE_LOG = []
 
-// 用户脚本可能随升级改名（例如 OCS-5.8.0-鱼鱼版.user.js）。
+// 用户脚本可能随升级改名（例如 OCS-5.9.0-鱼鱼版.user.js）。
 // 每次请求都重新扫描包目录下的 OCS-*.user.js，取「版本号最高，其次 mtime 最新」的一个；
 // 一个都扫不到时退回历史固定文件名，保证旧用法不炸。
-const USERSCRIPT_FALLBACK = 'OCS-5.8.0-鱼鱼版.user.js'
+const USERSCRIPT_FALLBACK = 'OCS-5.9.0-鱼鱼版.user.js'
 function resolveUserscript() {
   const cands = []
   try {
@@ -46,7 +46,7 @@ function resolveUserscript() {
   try {
     const full = path.join(here, USERSCRIPT_FALLBACK)
     const st = fs.statSync(full)
-    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.8.0', ver: 5008000 }
+    return { file: USERSCRIPT_FALLBACK, full, size: st.size, mtime: st.mtimeMs, version: '5.9.0', ver: 5009000 }
   } catch { return null }
 }
 

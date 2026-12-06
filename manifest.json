@@ -57,7 +57,7 @@
   },
   "files": {
     "LICENSE": "",
-    "OCS-5.8.0-鱼鱼版.user.js": "篡改猴用户脚本本体",
+    "OCS-5.9.0-鱼鱼版.user.js": "篡改猴用户脚本本体",
     "README.md": "说明",
     "check.ps1": "自检",
     "docs/CHANGELOG.md": "更新记录（从 README 拆出）",
@@ -115,7 +115,7 @@
   "browserSetup": {
     "requiresUserscriptManager": "Tampermonkey（篡改猴）",
     "requiresDeveloperMode": true,
-    "userscriptToInstall": "OCS-5.8.0-鱼鱼版.user.js",
+    "userscriptToInstall": "OCS-5.9.0-鱼鱼版.user.js",
     "questionBankJsonFile": "题库配置.txt"
   }
 }

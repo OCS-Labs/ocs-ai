@@ -18,6 +18,7 @@
   - S-04 三平台组合题守卫：xnkWork / hikeWork / hikeHomework 三入口统一守卫（4 处）。
 - **声明与可见性**：README 顶部警告区补充「本仓库仅作技术分享，使用风险由使用者自行判断」；仓库转 public。
 - 验证：`node --check` 通过；`node scripts/verify-hashes.mjs --update` 重算哈希表。
+- **更名（2026-12-06）**：用户脚本文件更名为 `OCS-5.9.0-鱼鱼版.user.js`（`@version` 5.9.0），整仓 9 处引用同步（server.mjs / monitor.mjs / manifest.json / README / 校验表 / 两个测试 / 教程）。仓库发布版本号保持 2.4.1 不变；更名后 7 项修复已经 harness 运行时验证通过。
 
 ### v2.4.0
 
