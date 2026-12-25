@@ -4,7 +4,22 @@
 >
 > 版本从新到旧排列；`（当前）` 标记的是仓库 `manifest.json` 里的 version。
 
-### v2.4.1（当前）
+### v2.4.2（当前）
+
+**多选误判修复 + 缓存隔离 + 中继兜底**：本地用户脚本 5.9.0 的超星题型判定统一走 `cxQuestionTypeOf`；中继缺题型不再默认单选、缓存键纳入题型与选项、多选只回一个字母时自动逐项复核。
+
+- **用户脚本修复（OCS-5.9.0-鱼鱼版.user.js）**
+  - 超星 `workOrExam$1`（考试/作业）与 `chapterTest`（章节测试）的题型判定统一改用 `cxQuestionTypeOf(elements)`：先认 `^type\d+$` 数值码（0 单选 / 1 多选 / 3 判断），再扫 `^typeName\d+$` 中文标签（多选/单选/判断/填空），避免 `elements.type[0]` 读到混入的其它 `type*` 输入或 `typeName` 文本导致多选被判成单选/未知。
+  - 兜底 `sweepChoices` 在超星考试/作业页直接退出（交给主流程），并跳过已作答（`input:checked` / `[class*="check_answer"]`）的题框，避免重复请求与误标题型。
+- **中继修复（server.mjs）**
+  - 缺 `type` 不再兜底 `single`，改兜底 `unknown`，避免未知题型被当单选只回一个字母；
+  - 缓存键 `normKey(title, type, options)` 纳入题型 + 选项摘要，题型不同或选项不同的同题不再复用错答案；
+  - 新增 `cacheableAnswer(type, answer, optionsSet)`：单选 /^[A-H]$/、多选 /^[A-H]{2,8}$/、判断 对/错/A/B、填空 ≤500、未知需 ≥2 选项且多字母才可缓存；
+  - 多选题只回 1 个字母时自动追加一次逐项判断 sys，≥2 字母才采用（multi-single-retry）。
+- **配置（本地，不进仓库）**：删除千问供应商，`activeProvider` 清空回落默认 DeepSeek；`answer-mode.json` 由 easy 改 auto。
+- 验证：`node --check` 两文件通过；`.scratch/test-cx-type.mjs` 10 用例、`.scratch/test-cache.mjs` 7 用例全过；`verify-hashes` 重算后 rows=112 ok=112 mismatch=0 missing=0。
+
+### v2.4.1
 
 **公测补丁版**：本地用户脚本 5.8.0 修复 7 项已知缺陷（D-01/D-02/D-03 + S-01~S-04），供浏览者验证。仓库可见性转 public。
 

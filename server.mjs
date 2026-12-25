@@ -135,11 +135,16 @@ const CACHE = (() => {
 })()
 let cacheHits = 0
 let cacheDirty = false
-function normKey(title) {
-  return String(title || '')
+function normKey(title, type, options) {
+  const t = String(title || '')
     .replace(/[\s\u3000]+/g, '')
     .replace(/[（）()【】\[\]？?！!，,。.；;：:"'“”‘’·、\-_/\\|]/g, '')
-    .slice(0, 200)
+    .slice(0, 160)
+  // 题干 + 题型 + 选项摘要：只按题干会缓存跨题型/跨选项的错误答案，
+  // 升级缓存键后旧条目自然失效，避免「第一次答错，后面三次都复用错答案」。
+  const ty = String(type || '').trim()
+  const oh = String(options || '').replace(/\s+/g, '').slice(0, 200)
+  return ty || oh ? `${t}|${ty}|${oh}` : t
 }
 // 缓存开关：显式 useCache=true 一直有效；difficulty.enabled 打开时按 difficulty.cache 走
 // （分级方案里「重复题 44%」是省成本的主要来源，但要用户先验过才生效，所以默认仍是关）。
@@ -147,14 +152,27 @@ function cacheEnabled() {
   if (cfg.useCache === true) return true
   return tieringOn() && DIFF.cache !== false
 }
-function cacheGet(title) {
+// 只缓存「结构可信」的答案：多选只缓存 ≥2 个字母，单选/判断认规范格式。
+// 否则一次低质量调用会把错答案钉死，后续同题直接复用。
+function cacheableAnswer(type, answer, optionsSet) {
+  const a = String(answer || '').trim()
+  if (!a) return false
+  if (type === 'single' || type === '单选') return /^[A-H]$/u.test(a)
+  if (type === 'multiple' || type === '多选') return /^[A-H]{2,8}$/u.test(a)
+  if (type === 'judgement' || type === '判断') return /^(对|错|A|B)$/u.test(a)
+  if (type === 'completion' || type === '填空') return a.length <= 500
+  if (!type || type === 'unknown') return optionsSet && optionsSet.size >= 2 && /^[A-H]{2,8}$/u.test(a)
+  return true
+}
+function cacheGet(title, type, options) {
   if (!cacheEnabled()) return ''
-  const v = CACHE[normKey(title)]
+  const v = CACHE[normKey(title, type, options)]
   return typeof v === 'string' ? v : ''
 }
-function cachePut(title, answer) {
+function cachePut(title, answer, type, options, force) {
   if (!cacheEnabled() || !answer) return
-  const k = normKey(title)
+  if (!force && !cacheableAnswer(type, answer, null)) return
+  const k = normKey(title, type, options)
   if (!k) return
   if (CACHE[k] === answer) return
   CACHE[k] = answer
@@ -3231,7 +3249,7 @@ render();
           const t = String(b.title || '').trim()
           const a = String(b.answer || '').trim()
           if (!t || !a) return json(res, 400, { ok: false, error: { message: '题目和答案都要填' } }, req)
-          cachePut(t, a)
+          cachePut(t, a, 'fix', '', true)
           log(`fix: ${t.slice(0, 24)} -> ${a}`)
           return json(res, 200, { ok: true, title: t, answer: a }, req)
         } catch (e) {
@@ -3530,14 +3548,16 @@ load(); setInterval(load, 5000);
     }
     const title = String(q.title ?? '').trim()
     const options = String(q.options ?? '').trim()
-    const type = String(q.type ?? 'single').trim()
+    // 缺失/未知题型不再默认当单选：旧实现 q.type ?? 'single' 会把没上报题型的题
+    // 全部按单选提示，容易诱导模型只回一个字母（多选尤其吃亏）。
+    const type = String(q.type ?? 'unknown').trim()
     const blanksHint = Number(q.blanks) || 0
     // 账号归属：请求体 account > ?account= > x-ocs-account 头；都不给 = default（旧行为）
     const account = String(q.account || url.searchParams.get('account') || req.headers['x-ocs-account'] || '').trim() || 'default'
 
     // 本地缓存命中：直接返回（0 秒、不花钱）
     if (title) {
-      let hit = cacheGet(title)
+      let hit = cacheGet(title, type, options)
       if ((type === 'sort' || type === '排序') && hit) hit = ''   // 排序题不走缓存，答案和顺序相关
       // 判断题缓存：按当前页面选项写法映射（对/正确/√/是）
       if (hit && (type === 'judgement' || type === '判断')) {
@@ -3589,7 +3609,7 @@ load(); setInterval(load, 5000);
             const parts0 = String(ans).split(/[、,，;；\/|]+/u).map((x) => x.trim()).filter(Boolean)
             if (parts0.length > 1) ans = parts0.join(String(cfg.fillSeparator || '|'))
           }
-          if (cfg.useCache === true) cachePut(title, ans)
+          if (cfg.useCache === true) cachePut(title, ans, type, options, true)
           log(`answer ${type} 200 0ms [bank] q="${title.slice(0, 24)}" -> ${ans}`)
           RECENT.push({ at: new Date().toISOString(), type, title: title.slice(0, 120), options: '', answer: ans, blanks: 0, parts: 0, model: 'bank', status: 200, ms: 0 })
           if (RECENT.length > 200) RECENT.shift()
@@ -3762,6 +3782,26 @@ load(); setInterval(load, 5000);
       let answer = parsed.answer
       let retried = false
       let usage = body.usage
+
+      // 多选题只回一个字母：大多意味着漏选。追加一次「逐项判断」，
+      // 新答案至少两项才采用；否则保持原答案（可能确实只有一项正确）。
+      const isMultiType = type === 'multiple' || type === '多选'
+      if (isMultiType && answer && optionsSet.size > 1 && String(answer).toUpperCase().replace(/[^A-H]/g, '').length < 2) {
+        try {
+          const multiSys = sys + '\n这是多选题：必须逐项独立判断每个选项；只输出确定正确的选项字母，按顺序连写。若确实只有一项正确，也至少输出该项；若没有把握，选出最可能的两个。只输出字母。'
+          const again = await askOnce(multiSys, baseMsg, 0.2, model, maxTok)
+          const pv = parseAnswer(again.body?.choices?.[0]?.message?.content, wantsLetter, options)
+          if (pv.answer && String(pv.answer).toUpperCase().replace(/[^A-H]/g, '').length >= 2) {
+            body = again.body
+            status = again.status
+            usage = again.body?.usage ?? usage
+            parsed = pv
+            answer = pv.answer
+            retried = true
+            tierReasons.push('multi-single-retry')
+          }
+        } catch {}
+      }
 
       // 思考 token 吃光额度（finish_reason=length，content 为空）→ 提高额度重试一次
       // 旧代码改的是 cfg.maxTokens，而 payload 里 max_tokens 是写死的 2048 → 重试等于没提额度。
@@ -3976,7 +4016,7 @@ load(); setInterval(load, 5000);
         if (best !== answer) { log(`vote: ${answer} -> ${best} (${bestN}/${votes})`); answer = best }
       }
 
-      if (answer) cachePut(title, answer)
+      if (answer) cachePut(title, answer, type, options)
 
       const yuan = estimate(usage, model, answerProv.source === 'provider' ? answerProv.name : '')
       // 指标：只在进程内累计，重启归零（/metrics 只读）

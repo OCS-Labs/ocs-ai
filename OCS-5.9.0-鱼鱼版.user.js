@@ -19719,8 +19719,7 @@ self.onmessage = function (e) {
         },
         optionsTransform: (elements2, ctx) => {
           var _a, _b;
-          const typeInput = (_a = elements2.type) == null ? void 0 : _a[0];
-          const type2 = (typeInput ? getQuestionType(parseInt(typeInput.value)) : void 0) || "unknown";
+          const type2 = cxQuestionTypeOf(elements2);
           ctx.type = type2;
           if (type2 === "completion")
             return "";
@@ -19736,12 +19735,7 @@ self.onmessage = function (e) {
       work: async (ctx) => {
         var _a, _b;
         const { elements: elements2, searchInfos } = ctx;
-        const type2 = getQuestionType(
-          parseInt(((_a = elements2.type.find((t2) => {
-            var _a2;
-            return (_a2 = t2.getAttribute("name")) == null ? void 0 : _a2.match(/type\d+/);
-          })) == null ? void 0 : _a.getAttribute("value")) || "-1")
-        );
+        const type2 = cxQuestionTypeOf(elements2);
         if (type2 && (type2 === "completion" || type2 === "multiple" || type2 === "judgement" || type2 === "single")) {
           const resolver = createDefaultQuestionResolver(ctx, (o) => extractTextWithImages(o).text)[type2];
           return await resolver(searchInfos, elements2.options, async (type3, answer, option) => {
@@ -20599,8 +20593,7 @@ self.onmessage = function (e) {
           },
           optionsTransform: (elements2, ctx) => {
             var _a, _b;
-            const typeInput = (_a = elements2.type) == null ? void 0 : _a[0];
-            const type = (typeInput ? getQuestionType(parseInt(typeInput.value)) : void 0) || "unknown";
+            const type = cxQuestionTypeOf(elements2.type) || "unknown";
             ctx.type = type;
             if (type === "completion")
               return "";
@@ -20613,8 +20606,7 @@ self.onmessage = function (e) {
         work: async (ctx) => {
           var _a;
           const { elements: elements2, searchInfos } = ctx;
-          const typeInput = elements2.type[0];
-          const type = typeInput ? getQuestionType(parseInt(typeInput.value)) : void 0;
+          const type = cxQuestionTypeOf(elements2.type);
           if (type && (type === "completion" || type === "multiple" || type === "judgement" || type === "single")) {
             const resolver = createDefaultQuestionResolver(ctx, (o) => extractTextWithImages(o).text)[type];
             const handler = (type2, answer, option, ctx2) => {
@@ -20685,8 +20677,8 @@ self.onmessage = function (e) {
           );
           if (((_a = curr.result) == null ? void 0 : _a.finish) === false && curr.resolved === true) {
             const options = ((_c = (_b = curr.ctx) == null ? void 0 : _b.elements) == null ? void 0 : _c.options) || [];
-            const typeInput = (_e = (_d = curr.ctx) == null ? void 0 : _d.elements) == null ? void 0 : _e.type[0];
-            const type = typeInput ? getQuestionType(parseInt(typeInput.value)) : void 0;
+            const typeInput = (_e = (_d = curr.ctx) == null ? void 0 : _d.elements) == null ? void 0 : _e.type;
+            const type = cxQuestionTypeOf(typeInput);
             const commonSetting = CommonProject.scripts.settings.cfg;
             if (commonSetting["randomWork-choice"] && (type === "judgement" || type === "single" || type === "multiple")) {
               $console.log("正在随机作答");
@@ -20715,8 +20707,7 @@ self.onmessage = function (e) {
           }
         },
         async onElementSearched(elements2) {
-          const typeInput = elements2.type[0];
-          const type = typeInput ? getQuestionType(parseInt(typeInput.value)) : void 0;
+          const type = cxQuestionTypeOf(elements2.type);
           if (type === "judgement") {
             elements2.options.forEach((option) => {
               var _a;
@@ -20807,6 +20798,29 @@ self.onmessage = function (e) {
   };
   function getQuestionType(val) {
     return val === 0 ? "single" : val === 1 ? "multiple" : val === 3 ? "judgement" : [2, 4, 5, 6, 7, 8, 9, 10].some((t2) => t2 === val) ? "completion" : val === 11 ? "line" : val === 14 ? "fill" : val === 15 ? "reader" : void 0;
+  }
+  // 超星题型统一入口：先认 type<id> 数值码，再认 typeName<id> 中文标签。
+  // 旧实现 optionsTransform 取 elements.type[0]：DOM 里 typeName<id> 同样以 type 开头，
+  // 一旦前面混进其它 type* 输入就会把「多选题」的 value=1 读成 0/其它码，面板显示单选。
+  function cxQuestionTypeOf(elements) {
+    const typeInputs = (elements?.type || []).filter((el) => /^type\d+$/u.test(el?.getAttribute?.("name") || ""));
+    for (const input of typeInputs) {
+      const code = parseInt(input.getAttribute("value"), 10);
+      if (Number.isFinite(code)) {
+        const t = getQuestionType(code);
+        if (t) return t;
+      }
+    }
+    const labels = (elements?.type || [])
+      .filter((el) => /^typeName\d+$/u.test(el?.getAttribute?.("name") || ""))
+      .map((el) => String(el.getAttribute("value") || "").trim());
+    for (const text of labels) {
+      if (/多选/u.test(text)) return "multiple";
+      if (/单选/u.test(text)) return "single";
+      if (/判断/u.test(text)) return "judgement";
+      if (/填空|简答/u.test(text)) return "completion";
+    }
+    return "unknown";
   }
   async function readerAndFillHandle(searchInfos, list) {
     var _a;
@@ -27196,8 +27210,12 @@ const infos = GM_info;
   }
 
   async function sweepChoices() {
+    // 超星考试/作业由 OCS 主流程答题；兜底脚本不要抢答，以免覆盖已选答案。
+    if (document.querySelector('.questionLi input[name^="type"], .TiMu input[name^="type"]')) return;
     for (const box of choiceBoxes()) {
       if (choiceDone.has(box)) continue;
+      // 已有选项被选中（OCS 或人工已作答）时不再插手
+      if (box.querySelector('input:checked, [class*="check_answer"]')) continue;
       const opts = choiceOptions(box);
       if (opts.length < 2) continue;
       const head = String(box.innerText || '');
